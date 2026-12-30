@@ -17,63 +17,76 @@ function applyTheme() {
 function organizationalContextControls() {
   if (!O || !me()) return '';
   const { organizationId, unitId, sectorId } = O.context;
-  const organizations = O.organizations.filter((organization) => organization.status === 'active');
-  const units = O.units.filter((unit) => unit.status === 'active' && unit.organizationId === organizationId);
-  const sectors = O.sectors.filter((sector) => sector.status === 'active'
-    && sector.organizationId === organizationId && sector.unitId === unitId);
-  const activeMemberships = O.memberships.filter((membership) =>
-    membership.active && membership.organizationId === organizationId);
-  const organizationWide = activeMemberships.some((membership) => !membership.unitId && !membership.sectorId);
-  const unitWide = activeMemberships.some((membership) =>
+  const admin = isAdmin();
+  const memberships = ownActiveMemberships();
+  const activeMemberships = memberships.filter((item) => item.organizationId === organizationId);
+  const organizations = O.organizations.filter((item) => item.status === 'active'
+    && (admin || memberships.some((membership) => membership.organizationId === item.id)));
+  const units = O.units.filter((item) => item.status === 'active' && item.organizationId === organizationId
+    && (admin || activeMemberships.some((membership) => !membership.unitId || membership.unitId === item.id)));
+  const sectors = O.sectors.filter((item) => item.status === 'active'
+    && item.organizationId === organizationId && item.unitId === unitId
+    && (admin || activeMemberships.some((membership) => (!membership.unitId || membership.unitId === unitId)
+      && (!membership.sectorId || membership.sectorId === item.id))));
+  const organizationWide = admin || activeMemberships.some((membership) => !membership.unitId && !membership.sectorId);
+  const unitWide = admin || activeMemberships.some((membership) =>
     (!membership.unitId || membership.unitId === unitId) && !membership.sectorId);
-  const options = (items, selected, placeholder, label, disabled = false, emptyDisabled = false) => `<label class="org-context-field"><span>${label}</span><select data-org-context="${label === 'Organização' ? 'organization' : label === 'Unidade' ? 'unit' : 'sector'}" ${disabled ? 'disabled' : ''}>
-    <option value="" ${emptyDisabled ? 'disabled' : ''}>${placeholder}</option>${items.map((item) => `<option value="${esc(item.id)}" ${item.id === selected ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}
+  const options = (items, selected, placeholder, label, field, disabled = false, emptyDisabled = false) => `<label class="org-context-field"><span>${label}</span><select data-org-context="${field}" ${disabled || organizationalContextChanging ? 'disabled' : ''}>
+    <option value="" ${emptyDisabled ? 'disabled' : ''} ${!selected ? 'selected' : ''}>${placeholder}</option>${items.map((item) => `<option value="${esc(item.id)}" ${item.id === selected ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}
   </select></label>`;
-  return `<div class="organizational-context" aria-label="Escopo dos dados">
-    ${options(organizations, organizationId, isAdmin() ? 'Dados sem organização' : 'Selecione', 'Organização')}
-    ${options(units, unitId, organizationWide ? 'Todas as unidades' : 'Selecione uma unidade', 'Unidade', !organizationId, Boolean(organizationId && !organizationWide))}
-    ${options(sectors, sectorId, unitWide ? 'Todos os setores' : 'Selecione um setor', 'Setor', !unitId, Boolean(unitId && !unitWide))}
+  return `<div class="organizational-context" aria-label="Escopo dos dados" aria-busy="${organizationalContextChanging}">
+    ${options(organizations, organizationId, admin ? 'Dados sem organização' : 'Selecione', 'Organização', 'organization', !organizations.length, !admin)}
+    ${options(units, unitId, organizationWide ? 'Todas as unidades' : 'Selecione uma unidade', 'Unidade', 'unit', !organizationId || !units.length, Boolean(organizationId && !organizationWide))}
+    ${options(sectors, sectorId, unitWide ? 'Todos os setores' : 'Selecione um setor', 'Setor', 'sector', !unitId || !sectors.length, Boolean(unitId && !unitWide))}
   </div>`;
 }
 async function handleOrganizationalContextChange(field, value) {
+  if (organizationalContextChanging || organizationalContextRecoveryRequired) return;
   const next = { ...O.context };
+  const admin = isAdmin();
   if (field === 'organization') {
     next.organizationId = value || null; next.unitId = null; next.sectorId = null;
-    if (value && !isAdmin()) {
-      const membership = O.memberships.find((item) => item.organizationId === value && item.active);
+    if (value && !admin) {
+      const membership = preferredMembership(value);
       if (membership) {
-        next.unitId = membership.unitId;
-        next.sectorId = membership.sectorId;
+        next.unitId = membership.unitId || null;
+        next.sectorId = membership.sectorId || null;
       }
     }
   } else if (field === 'unit') {
     next.unitId = value || null; next.sectorId = null;
-    if (value && !isAdmin()) {
-      const unitWide = O.memberships.some((membership) => membership.active
-        && membership.organizationId === next.organizationId
-        && (!membership.unitId || membership.unitId === value)
-        && !membership.sectorId);
-      if (!unitWide) {
-        next.sectorId = O.memberships.find((membership) => membership.active
-          && membership.organizationId === next.organizationId
-          && membership.unitId === value && membership.sectorId)?.sectorId || null;
-      }
+    if (value && !admin) {
+      const membership = preferredMembership(next.organizationId, value);
+      next.sectorId = membership?.sectorId || null;
     }
-  } else {
+  } else if (field === 'sector') {
     next.sectorId = value || null;
-  }
+  } else return;
   if (next.organizationId === O.context.organizationId
       && next.unitId === O.context.unitId && next.sectorId === O.context.sectorId) return;
-  $('app').innerHTML = '<div class="panel empty">Atualizando o escopo dos dados…</div>';
+  if (next.organizationId ? !validOrganizationalScope(next.organizationId, next.unitId, next.sectorId)
+    || (!admin && !ownActiveMemberships(next.organizationId).some((membership) =>
+      membershipCoversScope(membership, next.organizationId, next.unitId, next.sectorId)))
+    : !admin) {
+    toast('Selecione um escopo válido para sua conta.', true);
+    renderChrome();
+    return;
+  }
+  organizationalContextChanging = true;
+  document.querySelectorAll('[data-org-context]').forEach((select) => { select.disabled = true; });
+  closeModal();
+  stopMedia();
+  $('app').innerHTML = '<div class="panel empty" role="status" aria-live="polite">Atualizando o escopo dos dados…</div>';
   try {
     await changeOrganizationalContext(next.organizationId, next.unitId, next.sectorId);
-    await route(false);
   } catch (error) {
-    toast(error.message, true);
-    renderChrome();
+    toast(error.message || 'Não foi possível trocar a organização.', true);
+  } finally {
+    organizationalContextChanging = false;
     await route(false);
   }
 }
+ACTIONS['reload-organization-context'] = () => location.reload();
 // Desenha o menu e a área do usuário (pontos, sino, perfil, sair).
 function renderChrome() {
   const u = me(); applyTheme();
@@ -94,6 +107,12 @@ const rerender = () => route(false); // redesenha a tela atual sem voltar ao top
 
 // ROTEADOR: lê o endereço (#/courses, #/store...) e decide qual tela mostrar.
 async function route(scroll = true) {
+  if (organizationalContextChanging) return;
+  if (organizationalContextRecoveryRequired) {
+    renderChrome();
+    app.innerHTML = '<section class="panel empty"><h1>Conexão interrompida</h1><p>Não foi possível confirmar a organização ativa. Recarregue a plataforma antes de continuar.</p><button class="btn" data-action="reload-organization-context">Recarregar plataforma</button></section>';
+    return;
+  }
   stopMedia();
   const [, page, a, b] = (location.hash || '#/home').split('/');
   try {

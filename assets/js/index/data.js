@@ -47,6 +47,7 @@ const DEFAULTS = () => ({
 let S = DEFAULTS();
 let sessionId = null, sessionAuthId = null, backendReady = false, remoteReady = false;
 let saveTimer = null, saveQueue = Promise.resolve();
+let organizationalContextChanging = false, organizationalContextRecoveryRequired = false;
 let localPasswords = {};
 let O = { organizations: [], units: [], sectors: [], memberships: [], context: { organizationId: null, unitId: null, sectorId: null } };
 
@@ -107,6 +108,34 @@ async function callRpc(name, args = {}) {
   if (error) throw new Error(error.message);
   return data;
 }
+// O bootstrap pode incluir vínculos de outras pessoas para administração. Só os
+// vínculos da sessão atual podem orientar a seleção ou determinar seu papel.
+function validOrganizationalScope(organizationId, unitId = null, sectorId = null) {
+  return Boolean(organizationId
+    && O.organizations.some((item) => item.id === organizationId && item.status === 'active')
+    && (!unitId || O.units.some((item) => item.id === unitId && item.organizationId === organizationId && item.status === 'active'))
+    && (!sectorId || (unitId && O.sectors.some((item) => item.id === sectorId
+      && item.organizationId === organizationId && item.unitId === unitId && item.status === 'active'))));
+}
+function ownActiveMemberships(organizationId = null) {
+  return O.memberships.filter((item) => item.userId === sessionAuthId && item.active
+    && (!organizationId || item.organizationId === organizationId)
+    && validOrganizationalScope(item.organizationId, item.unitId, item.sectorId));
+}
+function membershipCoversScope(membership, organizationId, unitId, sectorId) {
+  return membership.organizationId === organizationId
+    && (!membership.unitId || membership.unitId === unitId)
+    && (!membership.sectorId || membership.sectorId === sectorId);
+}
+function preferredMembership(organizationId = null, unitId = null) {
+  return ownActiveMemberships(organizationId)
+    .filter((item) => !unitId || !item.unitId || item.unitId === unitId)
+    .sort((left, right) => (Number(Boolean(left.unitId)) + Number(Boolean(left.sectorId)))
+      - (Number(Boolean(right.unitId)) + Number(Boolean(right.sectorId))))[0];
+}
+function organizationalContextFrom(data) {
+  return data || { organizationId: null, unitId: null, sectorId: null };
+}
 async function loadOrganizationalState(platformAdmin = false) {
   const data = await callRpc('organizational_bootstrap');
   O = {
@@ -114,47 +143,31 @@ async function loadOrganizationalState(platformAdmin = false) {
     units: data.units || [],
     sectors: data.sectors || [],
     memberships: data.memberships || [],
-    context: data.context || { organizationId: null, unitId: null, sectorId: null }
+    context: organizationalContextFrom(data.context)
   };
-  const contextIsValid = O.context.organizationId
-    && O.organizations.some((organization) =>
-      organization.id === O.context.organizationId && organization.status === 'active')
-    && (!O.context.unitId || O.units.some((unit) =>
-      unit.id === O.context.unitId && unit.status === 'active'))
-    && (!O.context.sectorId || O.sectors.some((sector) =>
-      sector.id === O.context.sectorId && sector.status === 'active'))
-    && O.memberships.some((membership) => membership.userId === sessionAuthId && membership.active
-      && membership.organizationId === O.context.organizationId
-      && (!membership.unitId || membership.unitId === O.context.unitId)
-      && (!membership.sectorId || membership.sectorId === O.context.sectorId));
-  if (!platformAdmin && !contextIsValid) {
-    const membership = O.memberships.find((item) => item.userId === sessionAuthId && item.active
-      && O.organizations.some((organization) => organization.id === item.organizationId && organization.status === 'active')
-      && (!item.unitId || O.units.some((unit) => unit.id === item.unitId && unit.status === 'active'))
-      && (!item.sectorId || O.sectors.some((sector) => sector.id === item.sectorId && sector.status === 'active')));
-    const { error } = await backend.rpc('set_active_organizational_context', {
+  const { organizationId, unitId, sectorId } = O.context;
+  const contextIsValid = validOrganizationalScope(organizationId, unitId, sectorId)
+    && (platformAdmin || ownActiveMemberships(organizationId).some((item) =>
+      membershipCoversScope(item, organizationId, unitId, sectorId)));
+  if (!contextIsValid && (!platformAdmin || organizationId)) {
+    const membership = platformAdmin ? null : preferredMembership();
+    if (!membership && !organizationId) return;
+    await callRpc('set_active_organizational_context', {
       p_organization_id: membership?.organizationId || null,
       p_unit_id: membership?.unitId || null,
       p_sector_id: membership?.sectorId || null
     });
-    if (error) throw new Error(error.message);
     const refreshed = await callRpc('organizational_bootstrap');
-    O.context = refreshed.context || O.context;
+    O.context = organizationalContextFrom(refreshed.context);
   }
 }
 const activeOrganizationRole = () => {
   const { organizationId, unitId, sectorId } = O.context;
-  if (!organizationId || !O.organizations.some((organization) =>
-    organization.id === organizationId && organization.status === 'active')) return '';
-  if (unitId && !O.units.some((unit) => unit.id === unitId && unit.status === 'active')) return '';
-  if (sectorId && !O.sectors.some((sector) => sector.id === sectorId && sector.status === 'active')) return '';
+  if (!validOrganizationalScope(organizationId, unitId, sectorId)) return '';
   const rolePriority = { organization_admin: 4, unit_admin: 3, sector_manager: 2, collaborator: 1 };
-  return O.memberships.filter((membership) =>
-    membership.active
-    && membership.organizationId === organizationId
-    && (!membership.unitId || membership.unitId === unitId)
-    && (!membership.sectorId || membership.sectorId === sectorId)
-  ).sort((left, right) => rolePriority[right.role] - rolePriority[left.role])[0]?.role || '';
+  return ownActiveMemberships(organizationId)
+    .filter((membership) => membershipCoversScope(membership, organizationId, unitId, sectorId))
+    .sort((left, right) => rolePriority[right.role] - rolePriority[left.role])[0]?.role || '';
 };
 function applyRecordScope(query) {
   const { organizationId, unitId, sectorId } = O.context;
@@ -164,21 +177,60 @@ function applyRecordScope(query) {
   return query;
 }
 async function changeOrganizationalContext(organizationId, unitId, sectorId) {
-  if (LOCAL_MODE || !backend || !sessionAuthId) return;
+  if (LOCAL_MODE || !backend || !sessionAuthId) throw new Error('Entre na plataforma para trocar a organização.');
   clearTimeout(saveTimer);
   await saveQueue;
   await syncRemoteState();
-  const { error } = await backend.rpc('set_active_organizational_context', {
-    p_organization_id: organizationId || null,
-    p_unit_id: unitId || null,
-    p_sector_id: sectorId || null
-  });
-  if (error) throw new Error(error.message);
-  remoteReady = false;
-  S = DEFAULTS();
+  const actor = sessionAuthId;
   const { data: auth, error: authError } = await backend.auth.getSession();
   if (authError) throw authError;
-  if (auth.session?.user) await loadRemoteState(auth.session.user);
+  if (auth.session?.user?.id !== actor) throw new Error('Sessão encerrada. Entre novamente.');
+
+  // Mantenha o último estado confirmado até carregar o novo escopo com sucesso.
+  const previous = {
+    state: S, organization: O, sessionId, remoteReady,
+    profiles: new Map(profileSnapshots), records: new Map(remoteRecordSnapshots)
+  };
+  const contextArgs = (context) => ({
+    p_organization_id: context.organizationId || null,
+    p_unit_id: context.unitId || null,
+    p_sector_id: context.sectorId || null
+  });
+  try {
+    await callRpc('set_active_organizational_context', contextArgs({ organizationId, unitId, sectorId }));
+    if (sessionAuthId !== actor) throw new Error('Sessão encerrada durante a troca.');
+    remoteReady = false;
+    if (!(await loadRemoteState(auth.session.user))) return;
+    if (sessionAuthId !== actor) throw new Error('Sessão encerrada durante a troca.');
+  } catch (error) {
+    if (sessionAuthId === actor) {
+      try {
+        // O servidor também precisa voltar ao escopo anterior antes de restaurar
+        // registros em memória; nunca exiba dados antigos sob um escopo diferente.
+        await callRpc('set_active_organizational_context', contextArgs(previous.organization.context));
+        if (sessionAuthId !== actor) throw new Error('Sessão encerrada durante a recuperação.');
+        S = previous.state;
+        O = previous.organization;
+        sessionId = previous.sessionId;
+        remoteReady = previous.remoteReady;
+        profileSnapshots.clear();
+        previous.profiles.forEach((value, key) => profileSnapshots.set(key, value));
+        remoteRecordSnapshots.clear();
+        previous.records.forEach((value, key) => remoteRecordSnapshots.set(key, value));
+      } catch (recoveryError) {
+        if (sessionAuthId === actor) {
+          remoteReady = false;
+          S = DEFAULTS();
+          O = { organizations: [], units: [], sectors: [], memberships: [], context: organizationalContextFrom(null) };
+          profileSnapshots.clear();
+          remoteRecordSnapshots.clear();
+          organizationalContextRecoveryRequired = true;
+          throw new Error('Não foi possível confirmar o escopo ativo. Recarregue a plataforma para continuar com segurança.');
+        }
+      }
+    }
+    throw error;
+  }
 }
 // Envia o que está pendente, executa a função no servidor e recarrega o estado (saldo, XP, registros).
 async function rpc(name, args = {}) {
@@ -227,6 +279,7 @@ function profileSnapshot(profile, staff = isStaff()) {
 }
 
 function recordId(collection, item, index) {
+  if (item._recordId != null) return String(item._recordId);
   if (item.id != null) return String(item.id);
   if (item.code) return String(item.code);
   if (item.courseId != null && ['quizzes', 'enrollments', 'favorites', 'ratings'].includes(collection))
@@ -244,15 +297,20 @@ function rowsForCollection(collection) {
   if (collection === 'settings') return [{ record_id: 'platform', owner_id: null, payload: S.settings }];
   if (collection === 'departments') return S.depts.map((name) => ({ record_id: name, owner_id: null, payload: { name } }));
   const scoped = (item) => ({
-    organization_id: item._organizationId ?? O.context.organizationId,
-    unit_id: item._unitId ?? O.context.unitId,
-    sector_id: item._sectorId ?? O.context.sectorId
+    organization_id: Object.hasOwn(item, '_organizationId') ? item._organizationId : O.context.organizationId,
+    unit_id: Object.hasOwn(item, '_unitId') ? item._unitId : O.context.unitId,
+    sector_id: Object.hasOwn(item, '_sectorId') ? item._sectorId : O.context.sectorId
   });
   if (collection === 'watch' || collection === 'notes') {
     return Object.entries(S[collection]).map(([key, value]) => {
       const internalId = Number(key.split(':')[0]);
       const owner_id = ownerAuthId(internalId);
-      return owner_id ? { ...scoped({}), record_id: key, owner_id, payload: { userId: internalId, value } } : null;
+      if (!owner_id) return null;
+      const existing = remoteRecordSnapshots.get(remoteRecordKey(collection, owner_id, key));
+      const scope = existing
+        ? { organization_id: existing.organization_id, unit_id: existing.unit_id, sector_id: existing.sector_id }
+        : scoped({});
+      return { ...scope, record_id: key, owner_id, payload: { userId: internalId, value } };
     }).filter(Boolean);
   }
   return (S[collection] || []).map((item, index) => {
@@ -268,6 +326,7 @@ function hydrateRecords(records) {
   const mapped = Object.fromEntries(records.map((r) => [r.collection, r.payload]));
   for (const collection of simpleCollections) S[collection] = records.filter((r) => r.collection === collection).map((r) => ({
     ...r.payload,
+    _recordId: r.record_id,
     _organizationId: r.organization_id,
     _unitId: r.unit_id,
     _sectorId: r.sector_id
@@ -292,7 +351,7 @@ async function loadRemoteState(authUser) {
   sessionId = Number(own.internal_id);
   profileSnapshots.clear();
   S = DEFAULTS();
-  await loadPublicConfig();
+  const configRows = await loadPublicConfig(true);
   await loadOrganizationalState(own.role === 'admin');
   const { data: directory, error: directoryError } = await backend.from('member_directory').select('*');
   if (directoryError) throw directoryError;
@@ -311,17 +370,19 @@ async function loadRemoteState(authUser) {
   recordsQuery = applyRecordScope(recordsQuery);
   const { data: records, error: recordsError } = await recordsQuery.range(0, 9999);
   if (recordsError) throw recordsError;
+  const combinedRecords = [...new Map([...configRows, ...(records || [])].map((row) => [row.id, row])).values()];
   remoteRecordSnapshots.clear();
-  (records || []).forEach((row) => remoteRecordSnapshots.set(remoteRecordKey(row.collection, row.owner_id, row.record_id), { ...row, snapshot: stableJSON(row.payload) }));
-  hydrateRecords(records || []);
+  combinedRecords.forEach((row) => remoteRecordSnapshots.set(remoteRecordKey(row.collection, row.owner_id, row.record_id), { ...row, snapshot: stableJSON(row.payload) }));
+  hydrateRecords(combinedRecords);
   if (!isStaff()) await loadQuizOverview();
   remoteReady = true;
   return true;
 }
 
-async function loadPublicConfig() {
+async function loadPublicConfig(includeSnapshots = false) {
   S = DEFAULTS();
-  const { data, error } = await backend.from('app_records').select('collection,payload')
+  const { data, error } = await backend.from('app_records').select(includeSnapshots
+    ? 'id,collection,record_id,owner_id,payload,organization_id,unit_id,sector_id,created_by,status' : 'collection,payload')
     .is('owner_id', null).is('organization_id', null)
     .in('collection', ['settings', 'departments']).range(0, 1000);
   if (error?.code === 'PGRST205') throw new Error('Banco ainda não configurado. Execute supabase/schema.sql no SQL Editor do projeto e recarregue esta página.');
@@ -333,6 +394,7 @@ async function loadPublicConfig() {
   if (settings) S.settings = { ...S.settings, ...settings };
   const departments = (data || []).filter((row) => row.collection === 'departments').map((row) => row.payload.name);
   if (departments.length) S.depts = departments;
+  return data || [];
 }
 
 async function syncCollection(collection) {
@@ -373,7 +435,7 @@ async function refreshAnnouncements() {
     { ...row, snapshot: stableJSON(row.payload) }
   ));
   S.announcements = rows.map((row) => ({
-    ...row.payload, _organizationId: row.organization_id, _unitId: row.unit_id, _sectorId: row.sector_id
+    ...row.payload, _recordId: row.record_id, _organizationId: row.organization_id, _unitId: row.unit_id, _sectorId: row.sector_id
   }));
 }
 
@@ -460,6 +522,7 @@ function initializeBackend() {
     backendReady = true;
     backend.auth.onAuthStateChange((event) => {
       if (event === 'SIGNED_OUT') {
+        organizationalContextRecoveryRequired = false;
         S = DEFAULTS(); sessionId = null; sessionAuthId = null; remoteReady = false;
         if (backendReady) { renderChrome(); route(); }
       }

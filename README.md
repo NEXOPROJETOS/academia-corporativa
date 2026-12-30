@@ -40,6 +40,12 @@ Cada pessoa pode escolher entre o tema claro e o tema escuro com degradê em **M
 - A validação e a autorização no navegador melhoram a experiência, mas não substituem validação no servidor e políticas RLS.
 - PHP só deve ser introduzido como backend real, hospedado em servidor configurado, para operações que precisam de confiança ou segredos. Apenas renomear páginas para `.php` não protege o conteúdo que ainda é enviado ao navegador. A migração requer definir a hospedagem e a interface entre PHP, Supabase e a autenticação atual.
 
+## Testes da seleção organizacional
+
+Execute `node --test tests/organizational-context.test.cjs` (Node.js 18+). Os testes simulam o Supabase, sem acessar nem alterar dados reais. Cobrem troca de organização, falhas de sincronização e recuperação, concorrência de seleções, permissões e preservação do escopo dos registros.
+
+A seleção é bloqueada durante o carregamento. Se a recarga falhar, o aplicativo tenta restaurar o escopo anterior no servidor antes de restaurar os dados locais. Se isso não for possível, a plataforma exige recarregamento. Vínculos de outros usuários não determinam o papel da sessão. Quando não há organização ativa, a auditoria do aplicativo não gera novos registros órfãos (a migração não permite gravá-los); os logs de autenticação e a auditoria organizacional do Supabase não são alterados.
+
 ## Executar
 
 Abra `index.html` para acessar a plataforma. Em produção, sirva os arquivos por HTTPS e mantenha as políticas RLS do Supabase habilitadas.

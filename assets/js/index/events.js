@@ -4,7 +4,8 @@
 // Envio de QUALQUER formulário: o atributo data-form diz qual é e FORMS[nome] trata.
 document.addEventListener('submit', async (e) => {
   const form = e.target.closest('form[data-form]'); if (!form) return;
-  e.preventDefault(); const fn = FORMS[form.dataset.form]; if (!fn) return;
+  e.preventDefault(); if (organizationalContextChanging || organizationalContextRecoveryRequired) return;
+  const fn = FORMS[form.dataset.form]; if (!fn) return;
   const btn = form.querySelector('button[type="submit"]'); if (btn) btn.disabled = true;
   try { await fn(formJSON(form), form); } catch (err) { toast(err.message, true); } finally { if (btn) btn.disabled = false; }
 });
@@ -13,6 +14,7 @@ document.addEventListener('submit', async (e) => {
 document.addEventListener('click', async (e) => {
   if (e.target === $('modal')) { closeModal(); return; }
   const el = e.target.closest('[data-action]'); if (!el) return;
+  if (organizationalContextChanging || (organizationalContextRecoveryRequired && el.dataset.action !== 'reload-organization-context')) return;
   const fn = ACTIONS[el.dataset.action]; if (!fn) return;
   try { await fn(el.dataset, el, e); } catch (err) { toast(err.message, true); }
 });
@@ -21,6 +23,7 @@ ACTIONS.menu = () => $('topbar').classList.toggle('open');
 
 // Digitação e filtros: atualiza listas na hora (data-filter="Nome.campo"), mostra campos da aula e muda a velocidade do vídeo.
 function onInput(e) {
+  if (organizationalContextChanging || organizationalContextRecoveryRequired) return;
   const el = e.target;
   if (e.type === 'change' && el.dataset?.orgContext) {
     handleOrganizationalContextChange(el.dataset.orgContext, el.value);

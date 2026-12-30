@@ -236,7 +236,13 @@ function probeDuration(file) {
 }
 
 // Registro de atividades (auditoria) e notificações para os usuários.
-function audit(action) { S.audit.push({ at: Date.now(), userId: sessionId, action }); if (S.audit.length > 500) S.audit.shift(); }
+function audit(action) {
+  // No Supabase, registros de auditoria do aplicativo precisam de uma organização.
+  // Não gere um registro órfão no login/logout ou na administração sem escopo.
+  if (!LOCAL_MODE && !O.context.organizationId) return;
+  S.audit.push({ at: Date.now(), userId: sessionId, action });
+  if (S.audit.length > 500) S.audit.shift();
+}
 function notify(userId, text, link = '') { S.notifications.push({ id: nid(), userId, text, link, at: Date.now(), read: false }); }
 
 // Trechos de vídeo já assistidos: junta intervalos [início, fim] em segundos.
