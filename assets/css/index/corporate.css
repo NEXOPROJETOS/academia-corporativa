@@ -132,3 +132,28 @@ body.corporate-session{
   body.corporate-session,[data-theme=dark] body.corporate-session{display:block;background:white}
   .corporate-session #app{padding:0;max-width:none}
 }
+
+/* Educational identity — original gradient, with light theme retained. */
+@media screen {
+[data-theme=dark] body.corporate-session{--corp-bg:#090d17;--corp-panel:#131b2b;--corp-ink:#edf1fc;--corp-muted:#a6aec4;--corp-line:#29334a;--corp-blue:#b9cdfb;--corp-hover:#233452;--corp-button:#365a91;--link:var(--corp-blue);background:radial-gradient(ellipse 80% 58% at 50% -10%,#1d2b5b 0%,#152043 42%,transparent 100%),linear-gradient(180deg,#0d1426 0%,#090d17 54%,#050609 100%);background-attachment:fixed}
+[data-theme=dark] .corporate-session .topbar{background:#0d1426}
+.corporate-session .corporate-home{max-width:1160px}
+.corporate-session .corporate-page-heading h1{font-family:Space Grotesk,var(--font-body);font-size:clamp(1.8rem,3vw,2.6rem);letter-spacing:-.045em}
+.academy-eyebrow{display:block;font-size:.69rem;letter-spacing:.13em;font-weight:700;margin-bottom:10px;color:var(--corp-muted)}
+.corporate-session .academy-hero{position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(110deg,#23365f,#15233e 65%,#273d67);color:#edf1fc;padding:clamp(22px,4vw,44px);border-color:#52678c;--corp-muted:#c2cee5;--corp-ink:#edf1fc;--corp-blue:#dce6ff;--corp-hover:#435778;--corp-button:#365a91}
+.academy-hero:after{content:"";position:absolute;z-index:-1;right:-35px;top:-35px;width:190px;height:280px;border:1px solid #a5c6ff55;transform:rotate(32deg);box-shadow:24px 0 #a5c6ff0d,48px 0 #a5c6ff0d,72px 0 #a5c6ff0d;pointer-events:none}
+.academy-hero-title{font-size:clamp(1.65rem,3vw,2.65rem);max-width:620px;letter-spacing:-.045em;margin-bottom:28px}
+.academy-hero .corporate-continue{max-width:760px}
+.academy-discover{margin:32px 0}
+.corporate-session .academy-discover .course-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:16px}
+.corporate-course{overflow:hidden;transition:transform .18s,border-color .18s}
+.corporate-course:hover{transform:translateY(-3px);border-color:var(--corp-blue)}
+.academy-cover{height:144px;display:flex;align-items:flex-end;position:relative;isolation:isolate;overflow:hidden;margin:-19px -19px 5px;padding:15px;color:white;text-decoration:none;background:linear-gradient(130deg,#30476e,#111c2e)}
+.academy-cover small{font-size:.67rem;letter-spacing:.1em;text-transform:uppercase;font-weight:700;max-width:90%;overflow-wrap:anywhere}
+.academy-cover span{position:absolute;z-index:-1;width:100px;height:100px;top:14px;right:18%;border:1px solid #ffffff70;transform:rotate(-24deg);box-shadow:15px 0 #ffffff16,30px 0 #ffffff12}
+.academy-cover-1{background:linear-gradient(130deg,#294c49,#111c2e)}.academy-cover-1 span{border-radius:50%;box-shadow:0 0 0 15px #ffffff15,0 0 0 30px #ffffff0b}
+.academy-cover-2{background:linear-gradient(130deg,#65513e,#111c2e)}.academy-cover-2 span{transform:rotate(45deg);border-radius:12px}
+.academy-cover-3{background:linear-gradient(130deg,#454361,#111c2e)}.academy-cover-3 span{border-radius:50% 0 50% 0}
+.corporate-home .corporate-metrics{margin-top:32px}
+@media(prefers-reduced-motion:reduce){.corporate-course{transition:none}.corporate-course:hover{transform:none}}
+}

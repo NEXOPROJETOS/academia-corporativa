@@ -51,13 +51,9 @@ const corporateProgress = (p) => `<div class="corporate-progress" role="progress
 VIEWS.home = () => {
   const u = me(), d = developmentSummary(u), next = d.next;
   app.innerHTML = `<div class="corporate-home">
-    <header class="corporate-page-heading"><h1>Meu desenvolvimento</h1><p>Olá, ${esc(u.name.split(' ')[0])}. Acompanhe sua capacitação.</p></header>
-    <section class="corporate-metrics" aria-label="Indicadores de capacitação">
-      <div><span>Cursos concluídos</span><strong>${d.completed}<small> / ${d.mine.length}</small></strong><small>Dos cursos inscritos</small></div>
-      <div><span>Carga horária concluída</span><strong>${fmtDur(d.minutes)}</strong><small>Duração das aulas concluídas</small></div>
-      <div><span>Pendências obrigatórias</span><strong>${d.required.length}</strong><small>${d.required.length ? 'Treinamentos a concluir' : 'Nenhuma pendência obrigatória'}</small></div>
-    </section>
-    <section class="corporate-section">
+    <header class="corporate-page-heading"><span class="academy-eyebrow">MEU AMBIENTE DE APRENDIZAGEM</span><h1>Olá, ${esc(u.name.split(' ')[0])}.</h1><p>Seu próximo passo começa aqui.</p></header>
+    <section class="corporate-section academy-hero">
+      <span class="academy-eyebrow">DESENVOLVIMENTO CONTÍNUO</span><h2 class="academy-hero-title">Conhecimento que transforma o trabalho.</h2>
       <div class="corporate-section-heading"><h2>Continue aprendendo</h2><a href="#/mine">Ver treinamentos</a></div>
       ${next ? `<div class="corporate-continue"><div class="corporate-continue-details">
         <span class="corporate-category">${esc(next.c.area || CAT[next.c.category] || 'Curso')}</span>
@@ -70,6 +66,12 @@ VIEWS.home = () => {
     <section class="corporate-section">
       <div class="corporate-section-heading"><h2>Treinamentos obrigatórios</h2>${d.required.length ? '<a href="#/mine">Ver todos</a>' : ''}</div>
       ${d.required.length ? `<div class="corporate-required-list">${d.required.slice(0,4).map(({c,e,p}) => `<div class="corporate-required-row"><div><a href="#/course/${c.id}">${esc(c.title)}</a><small>${p.done}/${p.total} aulas concluídas${p.quizOk ? '' : ' · Prova pendente'}</small></div><div>${dueTag(dueOf(e,c)) || '<span class="corporate-status">Sem prazo definido</span>'}</div></div>`).join('')}</div>` : '<p class="corporate-empty">Nenhum treinamento obrigatório pendente.</p>'}
+    </section>
+    <section class="academy-discover"><div class="corporate-section-heading"><h2>Explore novos conhecimentos</h2><a href="#/courses">Ver catálogo</a></div><div class="course-grid">${visibleCourses(u).filter(c => c.status === 'publicado' && !isEnrolled(u.id,c.id)).slice(0,3).map(c => courseCard(c,u)).join('') || '<p class="muted">Nenhum novo curso disponível.</p>'}</div></section>
+    <section class="corporate-metrics" aria-label="Indicadores de capacitação">
+      <div><span>Cursos concluídos</span><strong>${d.completed}<small> / ${d.mine.length}</small></strong><small>Dos cursos inscritos</small></div>
+      <div><span>Carga horária concluída</span><strong>${fmtDur(d.minutes)}</strong><small>Duração das aulas concluídas</small></div>
+      <div><span>Pendências obrigatórias</span><strong>${d.required.length}</strong><small>${d.required.length ? 'Treinamentos a concluir' : 'Nenhuma pendência obrigatória'}</small></div>
     </section>
   </div>`;
 };
@@ -132,6 +134,7 @@ function viewCatalog() {
 function courseCard(c, u) {
   const en = enrollment(u.id, c.id), p = courseProg(u.id, c.id), r = avgRating(c.id), fav = isFav(u.id, c.id);
   return `<article class="corporate-course">
+    <a class="academy-cover academy-cover-${Math.abs(Number(c.id)||0)%4}" href="#/course/${c.id}" aria-label="${esc(c.title)}"><span aria-hidden="true"></span><small>${esc(c.area || CAT[c.category] || 'Curso')}</small></a>
     <div class="corporate-course-top"><span class="corporate-category">${esc(CAT[c.category] || 'Curso')}${c.area ? ' · ' + esc(c.area) : ''}</span>
       <button class="corporate-favorite ${fav ? 'on' : ''}" data-action="fav" data-id="${c.id}" aria-pressed="${fav}" aria-label="${fav ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}">${fav ? '★' : '☆'}</button></div>
     <h3><a href="#/course/${c.id}">${esc(c.title)}</a></h3>
