@@ -19,7 +19,10 @@ document.addEventListener('click', async (e) => {
   try { await fn(el.dataset, el, e); } catch (err) { toast(err.message, true); }
 });
 ACTIONS.close = () => closeModal();
-ACTIONS.menu = () => $('topbar').classList.toggle('open');
+ACTIONS.menu = () => {
+  const open = $('topbar').classList.toggle('open');
+  $('topbar').querySelector('.menu-btn').setAttribute('aria-expanded', String(open));
+};
 
 // Digitação e filtros: atualiza listas na hora (data-filter="Nome.campo"), mostra campos da aula e muda a velocidade do vídeo.
 function onInput(e) {
@@ -43,7 +46,7 @@ document.addEventListener('change', onInput);
 
 // Erros inesperados aparecem como aviso em vez de falhar em silêncio.
 window.addEventListener('unhandledrejection', (e) => toast(e.reason?.message || 'Algo deu errado.', true));
-window.addEventListener('hashchange', () => { $('topbar').classList.remove('open'); route(true); });
+window.addEventListener('hashchange', () => { $('topbar').classList.remove('open'); $('topbar').querySelector('.menu-btn').setAttribute('aria-expanded', 'false'); route(true); });
 
 // INÍCIO: ao abrir a página, mostra a tela correta (login, início...).
 route();

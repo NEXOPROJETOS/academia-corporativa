@@ -35,40 +35,43 @@ const announcementCard = (item, imageUrl = '') => {
 };
 
 // ---------- INÍCIO ----------
-VIEWS.home = async () => {
-  await refreshAnnouncements();
-  const u = me(), li = levelInfo(u.xp), st = userStats(u), checked = u.lastCheckin === todayISO();
-  const mine = S.enrollments.filter((e) => e.userId === u.id).map((e) => ({ e, c: course(e.courseId), p: courseProg(u.id, e.courseId) })).filter((x) => x.c);
-  const pend = mine.filter((x) => !x.p.complete);
-  const duty = pend.filter((x) => x.c.mandatory).sort((a, b) => (dueOf(a.e, a.c) || '9').localeCompare(dueOf(b.e, b.c) || '9'));
-  const cont = pend.find((x) => x.p.done > 0) || pend[0];
-  const recs = visibleCourses(u).filter((c) => !isEnrolled(u.id, c.id) && c.status === 'publicado').slice(0, 3);
-  const news = visibleAnnouncements().slice(0, 3);
-  const newsImages = await announcementImageURLs(news);
-  app.innerHTML = `
-    <section class="hero learning-hero"><div class="grow"><span class="eyebrow">${esc(u.dept || ROLE[u.role])} <span aria-hidden="true">·</span> NÍVEL ${li.level}</span>
-      <h1>Oi, ${esc(u.name.split(' ')[0])}!<br>O que vamos aprender <span>hoje?</span></h1>
-      <p class="hero-subtitle">Seu próximo passo está mais perto do que parece.</p>
-      <div class="hero-progress"><div class="spread small"><span>${li.title} · ${u.xp} XP</span><span>${li.next - u.xp} XP para o nível ${li.level + 1}</span></div><div class="bar"><span style="width:${li.pct}%"></span></div></div></div>
-      <div class="hero-actions"><div class="hero-streak">${st.streak ? `🔥 ${st.streak} dia${st.streak > 1 ? 's' : ''} seguidos` : '✳ Seu ritmo, sua jornada'}</div>
-        <button class="btn gold" data-action="checkin" ${checked ? 'disabled' : ''}>${checked ? 'Check-in feito hoje ✓' : `Fazer check-in · +${S.settings.dailyBonus} pts`}</button><a class="hero-store-link" href="#/store">Explorar a loja <span aria-hidden="true">↗</span></a></div></section>
-    <div class="grid sm" style="margin-bottom:20px">
-      <div class="stat"><b>${u.points}</b><span>Pontos disponíveis</span></div><div class="stat"><b>${pend.length}</b><span>Cursos em andamento</span></div>
-      <div class="stat"><b>${st.courses}</b><span>Cursos concluídos</span></div><div class="stat"><b>${st.lessons}</b><span>Aulas concluídas</span></div>
-      <div class="stat"><b>${u.badges.length}/${BADGES.length}</b><span>Conquistas</span></div></div>
-    ${isAdmin() && !S.courses.length ? panel('<h2>Plataforma vazia</h2><p class="muted">Quer ver tudo funcionando? Carregue cursos, produtos e alunos de exemplo (você pode apagar depois).</p><button class="btn" data-action="seed">Carregar dados de demonstração</button>') : ''}
-    ${duty.length ? panel(`<div class="section-heading"><div><span class="eyebrow">NA SUA JORNADA</span><h2>Obrigatórios pendentes</h2></div></div>${duty.map((x) => `<div class="spread course-row"><div><a href="#/course/${x.c.id}"><strong>${esc(x.c.title)}</strong></a><div class="muted small">${x.p.done}/${x.p.total} aulas${x.p.quizOk ? '' : ' · prova pendente'}</div></div>${dueTag(dueOf(x.e, x.c))}</div>`).join('')}`) : ''}
-    ${cont ? panel(`<div class="section-heading"><div><span class="eyebrow">RETOME DE ONDE PAROU</span><h2>Continue aprendendo</h2></div><a class="text-link" href="#/mine">Ver meus cursos ↗</a></div><div class="continue-card"><div class="continue-art"><span>${esc(cont.c.emoji || '✳')}</span></div><div class="continue-info"><span class="tag">${esc(cont.c.area || CAT[cont.c.category])}</span><h3>${esc(cont.c.title)}</h3><div class="bar"><span style="width:${cont.p.pct}%"></span></div><div class="muted small">${cont.p.pct}% concluído · ${cont.p.done} de ${cont.p.total} aulas</div></div><a class="btn" href="#/course/${cont.c.id}">Continuar <span aria-hidden="true">→</span></a></div>`) : ''}
-    <section class="home-discovery-grid ${recs.length ? '' : 'updates-only'}">
-      <div class="home-course-discovery">${recs.length ? `<div class="section-heading"><div><span class="eyebrow">FEITO PARA VOCÊ</span><h2>Descubra seu próximo curso</h2></div><a class="text-link" href="#/courses">Ver catálogo ↗</a></div><div class="grid" style="margin-bottom:28px">${recs.map((c) => courseCard(c, u)).join('')}</div>` : ''}</div>
-      <aside class="updates-wall" aria-labelledby="updates-wall-title">
-        <div class="updates-wall-heading"><div><span class="eyebrow">NOVIDADES</span><h2 id="updates-wall-title">Atualizações da academia</h2></div><span class="updates-count">${news.length}</span></div>
-        <div class="updates-wall-list">${news.length ? news.map((item) => announcementCard(item, newsImages.get(String(item.id)))).join('') : '<p class="updates-empty">Ainda não há novidades publicadas.</p>'}</div>
-        <a class="updates-all-link" href="#/updates">Ver todas as novidades <span aria-hidden="true">→</span></a>
-      </aside>
+// Indicadores de capacitação calculados apenas a partir dos dados disponíveis no contexto ativo.
+function developmentSummary(u) {
+  const mine = S.enrollments.filter((e) => e.userId === u.id)
+    .map((e) => ({ e, c: course(e.courseId), p: courseProg(u.id, e.courseId) })).filter((x) => x.c);
+  const pending = mine.filter((x) => !x.p.complete);
+  const required = pending.filter((x) => x.c.mandatory)
+    .sort((a, b) => (dueOf(a.e, a.c) || '9').localeCompare(dueOf(b.e, b.c) || '9'));
+  const minutes = [...new Set(S.progress.filter((p) => p.userId === u.id).map((p) => p.lessonId))]
+    .map(lesson).filter(Boolean).reduce((total, l) => total + Math.max(0, Number(l.duration) || 0), 0);
+  return { mine, pending, required, minutes: Math.round(minutes), completed: mine.length - pending.length,
+    next: pending.find((x) => x.p.done > 0) || pending[0] };
+}
+const corporateProgress = (p) => `<div class="corporate-progress" role="progressbar" aria-label="Aulas concluídas" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.pct}"><span style="width:${p.pct}%"></span></div>`;
+VIEWS.home = () => {
+  const u = me(), d = developmentSummary(u), next = d.next;
+  app.innerHTML = `<div class="corporate-home">
+    <header class="corporate-page-heading"><h1>Meu desenvolvimento</h1><p>Olá, ${esc(u.name.split(' ')[0])}. Acompanhe sua capacitação.</p></header>
+    <section class="corporate-metrics" aria-label="Indicadores de capacitação">
+      <div><span>Cursos concluídos</span><strong>${d.completed}<small> / ${d.mine.length}</small></strong><small>Dos cursos inscritos</small></div>
+      <div><span>Carga horária concluída</span><strong>${fmtDur(d.minutes)}</strong><small>Duração das aulas concluídas</small></div>
+      <div><span>Pendências obrigatórias</span><strong>${d.required.length}</strong><small>${d.required.length ? 'Treinamentos a concluir' : 'Nenhuma pendência obrigatória'}</small></div>
     </section>
-    <section class="achievement-section"><div class="achievement-heading"><div><span class="eyebrow">CADA CONQUISTA CONTA</span><h2>Suas conquistas</h2><p>Aprender também é colecionar pequenas vitórias.</p></div><span class="achievement-total"><strong>${u.badges.length}</strong><span>de ${BADGES.length}<br>conquistas</span></span></div>
-      <div class="badges achievement-grid">${BADGES.map((b) => { const earned = u.badges.includes(b.id); return `<article class="badge achievement-card badge-${b.id} ${earned ? 'earned' : 'locked'}"><div class="badge-medal"><span class="badge-medal-shine"></span><span class="ic">${b.icon}</span><span class="badge-check" aria-hidden="true">${earned ? '✓' : '·'}</span></div><strong>${b.name}</strong><div class="muted small">${b.desc}</div><span class="badge-status">${earned ? 'Conquistada' : 'Continue aprendendo'}</span></article>`; }).join('')}</div></section>`;
+    <section class="corporate-section">
+      <div class="corporate-section-heading"><h2>Continue aprendendo</h2><a href="#/mine">Ver treinamentos</a></div>
+      ${next ? `<div class="corporate-continue"><div class="corporate-continue-details">
+        <span class="corporate-category">${esc(next.c.area || CAT[next.c.category] || 'Curso')}</span>
+        <h3>${esc(next.c.title)}</h3>
+        <div class="corporate-progress-label"><span>${next.p.done} de ${next.p.total} aulas concluídas${next.p.quizOk ? '' : ' · Prova pendente'}</span><strong>${next.p.pct}%</strong></div>
+        ${corporateProgress(next.p)}</div>
+        <a class="corporate-primary" href="#/course/${next.c.id}">${next.p.done ? 'Continuar' : 'Iniciar'}</a></div>`
+        : `<div class="corporate-empty"><p>${d.mine.length ? 'Você não tem treinamentos em andamento.' : 'Você ainda não está inscrito em treinamentos.'}</p><a class="corporate-primary" href="#/courses">Explorar conhecimento</a></div>`}
+    </section>
+    <section class="corporate-section">
+      <div class="corporate-section-heading"><h2>Treinamentos obrigatórios</h2>${d.required.length ? '<a href="#/mine">Ver todos</a>' : ''}</div>
+      ${d.required.length ? `<div class="corporate-required-list">${d.required.slice(0,4).map(({c,e,p}) => `<div class="corporate-required-row"><div><a href="#/course/${c.id}">${esc(c.title)}</a><small>${p.done}/${p.total} aulas concluídas${p.quizOk ? '' : ' · Prova pendente'}</small></div><div>${dueTag(dueOf(e,c)) || '<span class="corporate-status">Sem prazo definido</span>'}</div></div>`).join('')}</div>` : '<p class="corporate-empty">Nenhum treinamento obrigatório pendente.</p>'}
+    </section>
+  </div>`;
 };
 ACTIONS.checkin = async () => { const t = LOCAL_MODE ? checkin(me().id) : await rpc('daily_checkin'); if (t) toast(`Check-in feito! +${t} pontos`); renderChrome(); rerender(); };
 ACTIONS.seed = async () => { need('admin'); await seedDemo(); toast('Cursos, aulas e produtos de demonstração carregados.'); rerender(); };
@@ -109,16 +112,9 @@ const courseListHTML = () => {
 REFRESH.C = () => { $('course-list').innerHTML = courseListHTML(); };
 function viewCatalog() {
   const f = FILTERS.C, areas = [...new Set(S.courses.map((c) => c.area).filter(Boolean))].sort();
-  const total = catalogMode === 'mine' ? S.enrollments.filter((e) => e.userId === me().id).length : visibleCourses(me()).filter((c) => c.status === 'publicado' || isEnrolled(me().id, c.id)).length;
-  const resultCount = filterCourses(me()).length;
-  app.innerHTML = `<section class="catalog-banner ${catalogMode === 'mine' ? 'my-learning-banner' : ''}">
-      <div class="catalog-banner-copy"><span class="catalog-kicker"><span class="catalog-kicker-dot"></span>${catalogMode === 'mine' ? 'SUA ÁREA DE APRENDIZADO' : 'CONHECIMENTO PARA IR ALÉM'}</span>
-        <h1>${catalogMode === 'mine' ? 'Sua próxima conquista está aqui.' : 'Aprenda algo que move você.'}</h1>
-        <p>${catalogMode === 'mine' ? 'Retome seu ritmo, acompanhe seu progresso e celebre cada etapa.' : 'Conteúdos práticos para abrir caminhos e transformar o seu dia a dia.'}</p>
-        <div class="catalog-proof"><span class="catalog-proof-mark">✳</span><span><strong>${total}</strong> ${total === 1 ? 'jornada de aprendizado' : 'jornadas de aprendizado'}<small>no seu tempo, do seu jeito</small></span></div>
-      </div>
-      <div class="catalog-banner-art" aria-hidden="true"><div class="catalog-art-disc"></div><div class="catalog-art-ring"></div><span class="catalog-art-spark spark-one">✳</span><span class="catalog-art-spark spark-two">✦</span><span class="catalog-art-book">${catalogMode === 'mine' ? '✓' : '↗'}</span><span class="catalog-art-word">VAI<br>ALÉM</span></div>
-      ${isStaff() ? '<button class="btn catalog-create" data-action="course-new">+ Criar curso</button>' : ''}</section>
+  const mine = catalogMode === 'mine', resultCount = filterCourses(me()).length;
+  app.innerHTML = `<header class="corporate-page-heading corporate-catalog-heading"><div><h1>${mine ? 'Treinamentos' : 'Conhecimento'}</h1><p>${mine ? 'Acompanhe seus cursos e retome de onde parou.' : 'Consulte cursos, padrões de serviço e conteúdos disponíveis.'}</p></div>
+      <div class="actions">${mine ? '<a class="btn ghost" href="#/courses">Explorar catálogo</a>' : '<a class="btn ghost" href="#/videos">Vídeos</a><a class="btn ghost" href="#/updates">Atualizações</a>'}${isStaff() ? '<button class="btn" data-action="course-new">+ Criar curso</button>' : ''}</div></header>
     <div class="catalog-tools"><label class="catalog-search"><span aria-hidden="true">⌕</span><input data-filter="C.q" value="${esc(f.q)}" placeholder="Busque por curso, tema ou instrutor..."></label>
       <details class="course-filters"><summary><span aria-hidden="true">☷</span> Filtrar e ordenar</summary><div class="course-filter-grid">
         ${fsel('Tipo de conteúdo', 'C.cat', [['', 'Todos os tipos'], ['curso', 'Cursos'], ['padrao_servico', 'Padrões de serviço']], f.cat)}
@@ -127,29 +123,23 @@ function viewCatalog() {
         ${fsel('Seu progresso', 'C.status', [['', 'Todas as situações'], ['andamento', 'Em andamento'], ['concluidos', 'Concluídos'], ['obrigatorios', 'Obrigatórios'], ['favoritos', 'Favoritos'], ...(catalogMode === 'all' ? [['inscritos', 'Inscrito'], ['nao', 'Não inscrito']] : [])], f.status)}
         ${fsel('Ordenar por', 'C.sort', [['recent', 'Mais recentes'], ['title', 'Título (A-Z)'], ['popular', 'Mais populares'], ['rating', 'Melhor avaliados']], f.sort)}</div></details>
     </div>
-    <div class="catalog-results-heading"><div><span class="eyebrow">${catalogMode === 'mine' ? 'CONTINUE DE ONDE PAROU' : 'ESCOLHA SEU PRÓXIMO PASSO'}</span><h2>${catalogMode === 'mine' ? 'Seus cursos' : 'Um mundo de possibilidades'}</h2></div><span class="catalog-result-count" id="course-result-count"></span></div>
+    <div class="catalog-results-heading"><h2>${mine ? 'Meus cursos' : 'Cursos disponíveis'}</h2><span class="catalog-result-count" id="course-result-count"></span></div>
     <div class="grid course-grid" id="course-list">${courseListHTML()}</div>`;
   $('course-result-count').textContent = `${resultCount} ${resultCount === 1 ? 'curso encontrado' : 'cursos encontrados'}`;
   $('course-list').classList.toggle('single-course-grid', resultCount === 1);
 }
 // Cartão de curso (clicável). O botão de favorito tem ação própria.
-function courseCard(c, u, featured = false) {
+function courseCard(c, u) {
   const en = enrollment(u.id, c.id), p = courseProg(u.id, c.id), r = avgRating(c.id), fav = isFav(u.id, c.id);
-  const area = c.area || 'FORMAÇÃO CONTÍNUA';
-  return `<article class="card course course-card ${featured ? 'course-featured' : ''}" data-action="go" data-href="#/course/${c.id}">
-    <div class="course-cover" style="--h:${hue(c.id)}">
-      <div class="course-cover-decoration" aria-hidden="true"></div>
-      <div class="course-cover-top"><span class="course-cover-type">${esc(CAT[c.category] || 'Curso')}</span><button class="fav ${fav ? 'on' : ''}" data-action="fav" data-id="${c.id}" aria-label="${fav ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}">${fav ? '★' : '☆'}</button></div>
-      <div class="course-cover-main"><span class="course-cover-area">${esc(area)}</span><h3>${esc(c.title)}</h3><span class="course-cover-lessons">${p.total} AULA${p.total === 1 ? '' : 'S'} <i></i> ${fmtDur(courseHours(c.id))}</span></div>
-      <div class="course-cover-art" aria-hidden="true"><span>${esc(c.emoji || '📘')}</span></div>
-      <span class="course-cover-index" aria-hidden="true">${String((c.id % 99) + 1).padStart(2, '0')}</span>
-    </div>
-    <div class="course-card-body">
-      <div class="course-card-tags">${tag(LEVELS[c.level] || 'Todos os níveis', 'course-level')}${c.mandatory ? tag('Obrigatório', 'course-required') : ''}${c.status !== 'publicado' ? tag('Rascunho', 'warn') : ''}${p.complete ? tag('Concluído ✓', 'ok') : ''}</div>
-      <p class="course-description">${esc(c.description || 'Conteúdo prático para você desenvolver novas habilidades e avançar na sua jornada profissional.')}</p>
-      ${en ? `<div class="course-progress"><div class="spread small"><span>${p.pct}% concluído</span>${dueTag(dueOf(en, c), p.complete)}</div><div class="bar"><span style="width:${p.pct}%"></span></div></div>` : ''}
-      <div class="course-card-footer"><span>${r.n ? `★ ${r.avg.toFixed(1)} <i>·</i> ${r.n} avaliação${r.n === 1 ? '' : 'ões'}` : esc(c.instructor || 'Academia Corporativa')}</span><a href="#/course/${c.id}" class="course-open-link">${en ? 'Continuar' : 'Conhecer curso'} <span aria-hidden="true">→</span></a></div>
-    </div>
+  return `<article class="corporate-course">
+    <div class="corporate-course-top"><span class="corporate-category">${esc(CAT[c.category] || 'Curso')}${c.area ? ' · ' + esc(c.area) : ''}</span>
+      <button class="corporate-favorite ${fav ? 'on' : ''}" data-action="fav" data-id="${c.id}" aria-pressed="${fav}" aria-label="${fav ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}">${fav ? '★' : '☆'}</button></div>
+    <h3><a href="#/course/${c.id}">${esc(c.title)}</a></h3>
+    <div class="corporate-course-meta">${p.total} ${p.total === 1 ? 'aula' : 'aulas'} · ${fmtDur(courseHours(c.id))}</div>
+    <div class="course-card-tags">${tag(LEVELS[c.level] || 'Todos os níveis')}${c.mandatory ? tag('Obrigatório', 'course-required') : ''}${c.status !== 'publicado' ? tag('Rascunho', 'warn') : ''}${p.complete ? tag('Concluído', 'ok') : ''}</div>
+    ${c.description ? `<p class="corporate-course-description">${esc(c.description)}</p>` : ''}
+    ${en ? `<div class="corporate-course-progress"><div class="corporate-progress-label"><span>${p.pct}% das aulas concluídas</span>${dueTag(dueOf(en,c),p.complete)}</div>${corporateProgress(p)}</div>` : ''}
+    <div class="corporate-course-footer"><small>${r.n ? 'Avaliação: ' + r.avg.toFixed(1) + '/5' : esc(c.instructor || '')}</small><a href="#/course/${c.id}">${p.complete ? 'Revisar curso' : en ? 'Continuar' : 'Conhecer curso'}</a></div>
   </article>`;
 }
 ACTIONS.go = (d) => { location.hash = d.href; };
@@ -225,8 +215,8 @@ VIEWS.course = async (id) => {
   const body = courseTab === 'sobre' ? tabSobre(c, canView) : courseTab === 'discussao' ? tabDiscussao(c, u, canView) : courseTab === 'prova' && q ? tabProva(c, u, canView, p) : tabAulas(c, ls, u, canView, preOk, pre);
   app.innerHTML = `<div class="panel"><div class="spread" style="align-items:flex-start"><div style="flex:1 1 380px">
       <div class="tags">${tag(CAT[c.category], c.category === 'padrao_servico' ? 'service' : '')}${c.mandatory ? tag('Obrigatório', 'bad') : ''}${c.sequential ? tag('Aulas em sequência') : ''}${c.status !== 'publicado' ? tag('Rascunho', 'warn') : ''}${tag(LEVELS[c.level] || '')}</div>
-      <h1 style="margin-top:8px">${esc(c.emoji || '')} ${esc(c.title)}</h1><p class="muted">${esc(c.description)}</p>
-      <div class="muted small">👤 ${esc(c.instructor || '—')} · 🏷 ${esc(c.area || 'Geral')} · ⏱ ${fmtDur(courseHours(id))} · 👥 ${S.enrollments.filter((e) => e.courseId === id).length} inscritos · 🎯 +${c.bonus} pontos ao concluir</div>
+      <h1 style="margin-top:8px">${esc(c.title)}</h1><p class="muted">${esc(c.description)}</p>
+      <div class="muted small">👤 ${esc(c.instructor || '—')} · 🏷 ${esc(c.area || 'Geral')} · ⏱ ${fmtDur(courseHours(id))} · 👥 ${S.enrollments.filter((e) => e.courseId === id).length} inscritos</div>
       <div class="stars" style="margin-top:6px">${r.n ? `<strong>★ ${r.avg.toFixed(1)}</strong> <span class="muted small">(${r.n})</span> ` : '<span class="muted small">Sem avaliações </span>'}${en ? [1, 2, 3, 4, 5].map((n) => `<button class="${n <= mine ? 'on' : ''}" data-action="rate" data-id="${id}" data-stars="${n}" aria-label="${n} estrelas">★</button>`).join('') : ''}</div></div>
       <div class="actions">${!en && !staff ? `<button class="btn" data-action="enroll" data-id="${id}" ${preOk ? '' : 'disabled'}>Inscrever-me</button>` : ''}${en && !staff ? `<button class="btn ghost small" data-action="unenroll" data-id="${id}">Cancelar inscrição</button>` : ''}
         <button class="btn ghost small" data-action="fav" data-id="${id}">${isFav(u.id, id) ? '★ Favorito' : '☆ Favoritar'}</button>
@@ -258,10 +248,10 @@ function tabAulas(c, ls, u, canView, preOk, pre) {
     let h = ''; const mod = x.module || ''; if (mod !== lastMod) { h = `<li class="mod">${esc(mod || 'Aulas')}</li>`; lastMod = mod; }
     const lk = lockedLesson(x, ls, u, c), dn = isDone(u.id, x.id);
     return h + `<li class="l ${dn ? 'done' : ''} ${x.id === curLesson ? 'active' : ''} ${lk ? 'locked' : ''}" data-action="lesson" data-id="${x.id}"><span class="check">${dn ? '✓' : lk ? '🔒' : ''}</span>
-      <span>${ICON[x.type] || ''} ${esc(x.title)}</span><span class="pts">${x.duration ? x.duration + ' min · ' : ''}+${x.points}</span>
+      <span>${ICON[x.type] || ''} ${esc(x.title)}</span><span class="pts">${x.duration ? x.duration + ' min' : ''}</span>
       ${staff ? `<button class="btn ghost small" data-action="lesson-up" data-id="${x.id}" aria-label="Subir">↑</button><button class="btn ghost small" data-action="lesson-down" data-id="${x.id}" aria-label="Descer">↓</button><button class="btn ghost small" data-action="lesson-edit" data-id="${x.id}" aria-label="Editar">✎</button><button class="btn danger small" data-action="lesson-del" data-id="${x.id}" aria-label="Excluir">✕</button>` : ''}</li>`;
   }).join('');
-  const main = canView ? lessonView(c, ls, lesson(curLesson), u) : panel(`<div class="empty"><p>Inscreva-se para assistir às aulas e ganhar pontos.</p><button class="btn" data-action="enroll" data-id="${c.id}" ${preOk ? '' : 'disabled'}>Inscrever-me</button></div>`);
+  const main = canView ? lessonView(c, ls, lesson(curLesson), u) : panel(`<div class="empty"><p>Inscreva-se para acessar as aulas.</p><button class="btn" data-action="enroll" data-id="${c.id}" ${preOk ? '' : 'disabled'}>Inscrever-me</button></div>`);
   return `<div class="course-layout"><div>${main}</div><aside class="panel"><div class="spread"><h3>Aulas (${ls.length})</h3>${staff ? `<button class="btn small" data-action="lesson-new" data-id="${c.id}">+ Aula</button>` : ''}</div><ul class="lessons">${items}</ul></aside></div>`;
 }
 // Conteúdo da aula aberta: vídeo, YouTube ou texto, botões e anotações.
@@ -271,7 +261,7 @@ function lessonView(c, ls, l, u) {
   const media = l.type === 'texto' ? `<article class="panel prose">${renderText(l.content || '')}</article>`
     : yt ? `<iframe class="player" src="https://www.youtube-nocookie.com/embed/${yt}" allowfullscreen title="${esc(l.title)}"></iframe>`
     : `<video id="player" class="player" controls controlsList="nodownload" preload="metadata" data-lesson="${l.id}"></video>`;
-  return media + `<div class="panel" style="margin-top:16px"><div class="spread"><div><h2>${esc(l.title)}</h2><div class="muted small">${esc(l.module || '')} · +${l.points} pontos</div></div>
+  return media + `<div class="panel" style="margin-top:16px"><div class="spread"><div><h2>${esc(l.title)}</h2><div class="muted small">${esc(l.module || '')}</div></div>
     <div class="actions" id="lesson-actions">${dn ? tag('Concluída ✓', 'ok') : tracked && !isStaff() ? `<span class="muted small">Conclui sozinha ao assistir ${S.settings.minWatchPct}%</span>` : `<button class="btn" data-action="complete" data-id="${l.id}">Marcar como concluída</button>`}
       ${next ? `<button class="btn ghost" data-action="lesson-next" data-id="${next.id}">Próxima aula →</button>` : ''}</div></div>
     ${tracked ? '<label class="small">Velocidade <select data-speed style="width:auto;display:inline-block"><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label>' : ''}
@@ -322,7 +312,7 @@ async function finishLesson(lid) {
     } catch (error) { setTimeout(() => finishingLessons.delete(lid), 15000); throw error; } // não repete a chamada a cada tique do vídeo
   }
   const u = me(); if (!r) return;
-  toast(r.earned ? `Aula concluída! +${r.earned} pontos` : 'Aula concluída!'); if (r.cert) setTimeout(() => toast('🎓 Curso concluído! Seu certificado foi emitido.'), 2600);
+  toast('Aula concluída!'); if (r.cert) setTimeout(() => toast('🎓 Curso concluído! Seu certificado foi emitido.'), 2600);
   const li = document.querySelector(`.lessons li[data-id="${lid}"]`); if (li) { li.classList.add('done'); li.querySelector('.check').textContent = '✓'; }
   const p = courseProg(u.id, lesson(lid).courseId); if ($('prog-bar')) { $('prog-bar').style.width = p.pct + '%'; $('prog-text').textContent = `${p.done}/${p.total} aulas · ${p.pct}%`; }
   const a = $('lesson-actions'); if (a && !a.querySelector('.tag')) a.insertAdjacentHTML('afterbegin', tag('Concluída ✓', 'ok'));
@@ -385,7 +375,7 @@ ACTIONS['comment-del'] = (d) => { const id = Number(d.id), x = S.comments.find((
 function tabProva(c, u, canView, p) {
   const q = quizOf(c.id), mine = S.attempts.filter((a) => a.userId === u.id && a.courseId === c.id), best = mine.reduce((m, a) => Math.max(m, a.score), 0);
   const left = q.maxAttempts ? q.maxAttempts - mine.length : Infinity, allDone = p.done === p.total;
-  return panel(`<h2>Prova final</h2><p>${q.questions.length} perguntas · nota mínima ${q.passScore}% · ${q.maxAttempts ? q.maxAttempts + ' tentativas' : 'tentativas ilimitadas'} · vale ${q.points} pontos na primeira aprovação.</p>
+  return panel(`<h2>Prova final</h2><p>${q.questions.length} perguntas · nota mínima ${q.passScore}% · ${q.maxAttempts ? q.maxAttempts + ' tentativas' : 'tentativas ilimitadas'}.</p>
     ${mine.length ? `<p>Melhor nota: <strong>${best}%</strong> ${mine.some((a) => a.passed) ? tag('Aprovado ✓', 'ok') : tag('Ainda não aprovado', 'bad')} · tentativas usadas: ${mine.length}</p>` : ''}
     ${!canView ? '<p class="muted">Inscreva-se para fazer a prova.</p>' : !allDone && !isStaff() ? '<p class="muted">Conclua todas as aulas para liberar a prova.</p>' : left <= 0 && !isStaff() ? '<p class="muted">Você usou todas as tentativas. Fale com o instrutor.</p>' : `<a class="btn" href="#/quiz/${c.id}">${mine.length ? 'Tentar novamente' : 'Fazer a prova'}</a>`}`)
     + (mine.length ? panel(`<h3>Histórico de tentativas</h3><div class="table-wrap"><table><tr><th>Data</th><th>Nota</th><th>Resultado</th></tr>${mine.slice().reverse().map((a) => `<tr><td>${fmtDate(a.at)}</td><td>${a.score}%</td><td>${a.passed ? 'Aprovado' : 'Reprovado'}</td></tr>`).join('')}</table></div>`) : '');
@@ -420,7 +410,7 @@ FORMS.quiz = async (d, form) => {
 };
 function showQuizResult(att, cert, review) {
   const c = course(att.courseId), q = quizOf(att.courseId), u = me(), left = q.maxAttempts ? q.maxAttempts - S.attempts.filter((a) => a.userId === u.id && a.courseId === att.courseId).length : Infinity;
-  app.innerHTML = `<div class="panel"><h1>${att.passed ? 'Aprovado! 🎉' : 'Quase lá'}</h1><p class="price">Sua nota: ${att.score}%</p><p class="muted">Nota mínima: ${q.passScore}%</p>
+  app.innerHTML = `<div class="panel"><h1>${att.passed ? 'Avaliação aprovada' : 'Avaliação não aprovada'}</h1><p class="price">Sua nota: ${att.score}%</p><p class="muted">Nota mínima: ${q.passScore}%</p>
     ${cert ? `<p>${tag('Certificado emitido ✓', 'ok')} <a class="btn gold small" href="#/certificate/${cert.code}">Ver certificado</a></p>` : ''}
     <div class="actions"><a class="btn ghost" href="#/course/${c.id}">Voltar ao curso</a>${!att.passed && left > 0 ? `<a class="btn" href="#/quiz/${c.id}">Tentar novamente</a>` : ''}</div></div>
     ${(review || q.questions).map((x, i) => `<div class="q"><strong>${i + 1}. ${esc(x.q)}</strong>${x.options.map((o, j) => `<div class="${j === x.correct ? 'right' : att.answers[i] === j ? 'wrong' : ''}" style="padding:6px 8px;border-radius:8px">${j === x.correct ? '✓' : att.answers[i] === j ? '✗' : '○'} ${esc(o)}</div>`).join('')}${x.explain ? `<p class="muted small">💡 ${esc(x.explain)}</p>` : ''}</div>`).join('')}`;
@@ -578,18 +568,21 @@ ACTIONS['ranking-period'] = (d) => {
   FILTERS.R.scope = d.value; rerender();
 };
 
-// ---------- PERFIL (conquistas, certificados e histórico) ----------
+// ---------- PERFIL E CERTIFICADOS ----------
+function corporateCertificates(t) {
+  const certs = S.certificates.filter((c) => c.userId === t.id).slice().sort((a,b) => b.at - a.at);
+  return certs.length ? `<div class="corporate-required-list">${certs.map((c) => `<div class="corporate-required-row"><div><strong>${esc(course(c.courseId)?.title || 'Curso removido')}</strong><small>Emitido em ${new Date(c.at).toLocaleDateString('pt-BR')}</small></div><a class="corporate-primary" href="#/certificate/${encodeURIComponent(c.code)}">Abrir certificado</a></div>`).join('')}</div>` : '<p class="corporate-empty">Nenhum certificado disponível.</p>';
+}
+VIEWS.certificates = () => {
+  app.innerHTML = `<header class="corporate-page-heading"><h1>Certificados</h1><p>Consulte e acesse seus certificados de conclusão.</p></header><section class="corporate-section">${corporateCertificates(me())}</section>`;
+};
 VIEWS.profile = (id) => {
   const me_ = me(), t = id && isStaff() ? user(id) : me_; if (!t) fail('Usuário não encontrado.');
-  const li = levelInfo(t.xp), st = userStats(t), certs = S.certificates.filter((c) => c.userId === t.id), enr = S.enrollments.filter((e) => e.userId === t.id);
-  const hist = S.log.filter((l) => l.userId === t.id).slice().reverse().slice(0, 30);
-  app.innerHTML = `<div class="panel"><div class="spread"><div class="actions">${avatar(t, 'lg')}<div><h1 style="margin:0">${esc(t.name)}</h1><div class="muted">${esc(t.jobTitle || ROLE[t.role])} · ${esc(t.dept || 'Sem departamento')}</div><div class="muted small">${esc(t.email)}</div></div></div>
-      <div style="min-width:240px"><strong>Nível ${li.level} · ${li.title}</strong><div class="bar gold" style="margin:6px 0"><span style="width:${li.pct}%"></span></div><div class="small muted">${t.xp} XP · saldo ${t.points} pontos · 🔥 ${st.streak} dias</div></div></div></div>
-    <div class="grid sm" style="margin-bottom:20px"><div class="stat"><b>${st.lessons}</b><span>Aulas concluídas</span></div><div class="stat"><b>${st.courses}</b><span>Cursos concluídos</span></div><div class="stat"><b>${enr.length}</b><span>Inscrições</span></div><div class="stat"><b>${st.redeems}</b><span>Trocas</span></div></div>
-    <section class="achievement-section profile-achievements"><div class="achievement-heading"><div><span class="eyebrow">JORNADA DE APRENDIZADO</span><h2>Conquistas</h2><p>Marcos que contam a história de cada avanço.</p></div><span class="achievement-total"><strong>${t.badges.length}</strong><span>de ${BADGES.length}<br>conquistas</span></span></div>
-      <div class="badges achievement-grid">${BADGES.map((b) => { const earned = t.badges.includes(b.id); return `<article class="badge achievement-card badge-${b.id} ${earned ? 'earned' : 'locked'}"><div class="badge-medal"><span class="badge-medal-shine"></span><span class="ic">${b.icon}</span><span class="badge-check" aria-hidden="true">${earned ? '✓' : '·'}</span></div><strong>${b.name}</strong><div class="muted small">${b.desc}</div><span class="badge-status">${earned ? 'Conquistada' : 'Continue aprendendo'}</span></article>`; }).join('')}</div></section>
-    ${panel(`<h2>Certificados</h2>${certs.length ? certs.map((c) => `<div class="spread" style="padding:6px 0"><span>🎓 ${esc(course(c.courseId)?.title || 'Curso removido')} <span class="muted small">${new Date(c.at).toLocaleDateString('pt-BR')}</span></span><a class="btn small gold" href="#/certificate/${c.code}">Abrir</a></div>`).join('') : '<p class="muted">Nenhum certificado ainda.</p>'}`)}
-    ${panel(`<h2>Últimos pontos</h2>${hist.length ? `<div class="table-wrap"><table>${hist.map((h) => `<tr><td>${esc(h.reason)}</td><td>${h.delta > 0 ? '+' : ''}${h.delta}</td><td>${fmtDate(h.at)}</td></tr>`).join('')}</table></div>` : '<p class="muted">Sem movimentações.</p>'}`)}`;
+  const d = developmentSummary(t);
+  app.innerHTML = `<header class="corporate-page-heading"><h1>Perfil profissional</h1></header>
+    <section class="corporate-section corporate-profile"><span class="corporate-initials large" aria-hidden="true">${esc(initials(t.name))}</span><div><h2>${esc(t.name)}</h2><p>${esc(t.jobTitle || ROLE[t.role] || '')}${t.dept ? ' · ' + esc(t.dept) : ''}</p><small>${esc(t.email)}</small></div>${t.id === me_.id ? '<a class="btn ghost" href="#/account">Editar perfil</a>' : ''}</section>
+    <section class="corporate-metrics" aria-label="Capacitação"><div><span>Cursos concluídos</span><strong>${d.completed}<small> / ${d.mine.length}</small></strong></div><div><span>Carga horária concluída</span><strong>${fmtDur(d.minutes)}</strong></div><div><span>Pendências obrigatórias</span><strong>${d.required.length}</strong></div></section>
+    <section class="corporate-section"><div class="corporate-section-heading"><h2>Certificados</h2></div>${corporateCertificates(t)}</section>`;
 };
 
 // ---------- NOTIFICAÇÕES ----------
@@ -604,19 +597,18 @@ VIEWS.account = () => {
   const u = me();
   app.innerHTML = `<div class="page-head"><h1>Minha conta</h1></div>${u.mustChange ? '<div class="notice">Por segurança, defina uma nova senha para continuar.</div>' : ''}
     <div class="row">${u.mustChange ? '' : `<section class="panel account-profile-panel"><h2>Meus dados</h2><form data-form="profile">${fld('Nome', 'name', u.name, 'required minlength="2"')}${fld('Cargo', 'jobTitle', u.jobTitle)}
-      ${sel('Departamento', 'dept', [['', 'Nenhum'], ...S.depts.map((d) => [d, d])], u.dept)}${sel('Tema', 'theme', [['dark', 'Escuro com degradê (padrão)'], ['light', 'Claro']], u.theme === 'light' ? 'light' : 'dark')}<p class="muted small">O tema afeta apenas sua conta. O degradê azul-escuro permanece como padrão.</p><div class="avatar-setup-heading"><strong>Seu personagem</strong><span>Troque o visual quando quiser. A mudança aparece no seu perfil e na plataforma.</span></div>${avatarBuilderHTML(u.avatar)}<p class="muted small">E-mail: ${esc(u.email)}</p><button class="btn" type="submit">Salvar alterações</button></form></section>`}
+      ${sel('Departamento', 'dept', [['', 'Nenhum'], ...S.depts.map((d) => [d, d])], u.dept)}${sel('Tema', 'theme', [['dark', 'Escuro'], ['light', 'Claro']], u.theme === 'light' ? 'light' : 'dark')}<p class="muted small">O tema afeta apenas sua conta.</p><p class="muted small">E-mail: ${esc(u.email)}</p><button class="btn" type="submit">Salvar alterações</button></form></section>`}
     <section class="panel"><h2>Alterar senha</h2><form data-form="password"><label>Senha atual<input name="current" type="password" autocomplete="current-password" required></label>
       <label>Nova senha (8+ caracteres, letras e números)<input name="next" type="password" autocomplete="new-password" required minlength="8"></label><button class="btn" type="submit">Salvar senha</button></form></section></div>`;
 };
 FORMS.profile = async (d, form) => {
   const u = me(); if (d.name.trim().length < 2) fail('Informe o nome.');
-  const avatar = avatarFromForm(form);
-  const patch = { name: d.name.trim(), job_title: d.jobTitle.trim(), dept: d.dept, theme: d.theme, avatar };
+  const patch = { name: d.name.trim(), job_title: d.jobTitle.trim(), dept: d.dept, theme: d.theme };
   if (!LOCAL_MODE) {
     const { error } = await backend.from('profiles').update(patch).eq('id', sessionAuthId);
     if (error) fail(error.message);
   }
-  Object.assign(u, { name: patch.name, jobTitle: patch.job_title, dept: patch.dept, theme: patch.theme, avatar });
+  Object.assign(u, { name: patch.name, jobTitle: patch.job_title, dept: patch.dept, theme: patch.theme });
   profileSnapshots.set(u.authId, profileSnapshot(u)); save(); applyTheme(); toast('Dados salvos.'); rerender();
 };
 FORMS.password = async (d, form) => {

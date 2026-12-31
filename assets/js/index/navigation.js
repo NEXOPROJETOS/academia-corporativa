@@ -87,19 +87,27 @@ async function handleOrganizationalContextChange(field, value) {
   }
 }
 ACTIONS['reload-organization-context'] = () => location.reload();
-// Desenha o menu e a área do usuário (pontos, sino, perfil, sair).
+// Navegação da academia: mantém os controles organizacionais e os acessos por função.
 function renderChrome() {
   const u = me(); applyTheme();
+  document.body.classList.toggle('corporate-session', !!u);
   if (!u) { nav.innerHTML = ''; $('user-area').innerHTML = ''; return; }
   const cur = location.hash.split('/')[1] || 'home';
-  const L = (h, l, k) => `<a href="#/${h}" class="${cur === k ? 'active' : ''}">${l}</a>`;
-  nav.innerHTML = L('home', 'Início', 'home') + L('courses', 'Cursos', 'courses') + L('mine', 'Meus cursos', 'mine') + L('videos', 'Vídeos', 'videos') + L('store', 'Loja', 'store') + L('ranking', 'Ranking', 'ranking')
-    + (isStaff() ? L('admin/dashboard', isAdmin() ? 'Administração' : 'Gestão', 'admin') : '');
+  const L = (h, l, pages) => {
+    const active = pages.includes(cur);
+    return `<a href="#/${h}" class="${active ? 'active' : ''}"${active ? ' aria-current="page"' : ''}>${l}</a>`;
+  };
+  nav.innerHTML = L('home', 'Meu desenvolvimento', ['home']) +
+    L('mine', 'Treinamentos', ['mine', 'course', 'quiz']) +
+    L('courses', 'Conhecimento', ['courses', 'videos', 'updates']) +
+    L('certificates', 'Certificados', ['certificates', 'certificate']) +
+    (isStaff() ? L('admin/dashboard', isAdmin() ? 'Administração' : 'Gestão', ['admin']) : '');
   const unread = S.notifications.filter((n) => n.userId === u.id && !n.read).length;
-  $('user-area').innerHTML = `${organizationalContextControls()}<a class="chip coins" href="#/store" title="Seu saldo">${u.points} pts</a>
-    <a class="icon-btn" href="#/notifications" aria-label="Notificações">🔔${unread ? `<span class="dot">${unread}</span>` : ''}</a>
-    <a class="user-link" href="#/profile">${avatar(u, 'sm')}<span class="hide-sm">${esc(u.name.split(' ')[0])}</span></a>
-    <a class="icon-btn" href="#/account" aria-label="Minha conta">⚙</a><button class="link-btn" data-action="logout">Sair</button>`;
+  $('user-area').innerHTML = `${organizationalContextControls()}
+    <a class="user-link corporate-user" href="#/profile"><span class="corporate-initials" aria-hidden="true">${esc(initials(u.name))}</span><span class="corporate-user-text"><strong>${esc(u.name)}</strong><small>${esc(u.jobTitle || ROLE[u.role] || '')}</small></span></a>
+    <a class="corporate-utility" href="#/notifications">Notificações${unread ? `<span class="corporate-unread">${unread}</span>` : ''}</a>
+    <a class="corporate-utility" href="#/account">Minha conta</a>
+    <button class="corporate-utility corporate-logout" data-action="logout">Sair</button>`;
 }
 // Navega para um endereço (se já está nele, apenas redesenha).
 const go = (h) => (location.hash === h ? route() : (location.hash = h));
@@ -177,8 +185,6 @@ function viewRegister() {
         <label>Nome completo<input name="name" autocomplete="name" placeholder="Como podemos chamar você?" required minlength="2"></label>
         <label>E-mail<input name="email" type="email" autocomplete="username" placeholder="voce@empresa.com.br" required></label>
         ${sel('Departamento', 'dept', [['', 'Selecione...'], ...S.depts.map((d) => [d, d])], '')}
-        <div class="avatar-setup-heading"><strong>Crie seu personagem</strong><span>Personalize seu avatar para começar com a sua cara.</span></div>
-        ${avatarBuilderHTML()}
         <label>Senha (8+ caracteres, letras e números)<input name="password" type="password" autocomplete="new-password" required minlength="8"></label>
         <label>Repita a senha<input name="password2" type="password" autocomplete="new-password" required minlength="8"></label>
         <button class="btn" type="submit">Criar minha conta <span aria-hidden="true">→</span></button>
@@ -205,7 +211,7 @@ FORMS.register = async (d) => {
   if (d.name.trim().length < 2) fail('Informe o nome (mínimo 2 letras).');
   if (d.password !== d.password2) fail('As senhas não coincidem.');
   if (!pwOk(d.password)) fail(PW_MSG);
-  const avatar = avatarFromForm($('app').querySelector('form[data-form="register"]'));
+  const avatar = normalizeAvatar(AVATAR_DEFAULT);
   if (LOCAL_MODE) {
     const email = d.email.trim().toLowerCase();
     if (S.users.some((u) => u.email.toLowerCase() === email)) fail('Já existe uma conta com este e-mail.');
