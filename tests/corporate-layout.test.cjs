@@ -83,3 +83,66 @@ test('certificates and professional profile retain ownership restrictions', () =
   f.run('VIEWS.profile(2)'); assert.match(f.html(),/Ana &lt;Silva&gt;/); assert.doesNotMatch(f.html(),/Outra Pessoa/);
   const staff=fixture({staff:true}); staff.run('VIEWS.profile(2)'); assert.match(staff.html(),/Outra Pessoa/);
 });
+
+test('resume chooses the latest accessible lesson for this learner and clears a stale tab', () => {
+  const f = fixture();
+  f.run(`S.lessons.push({ id: 13, position: 3, courseId: 10, title: 'Última aula' });
+    S.watch = { '1:13': { pos: 15, updatedAt: 200 }, '2:12': { pos: 33, updatedAt: 999 } };
+    courseTab = 'sobre'; curCourse = 10; curLesson = 11;
+    ACTIONS.resume({id: '10'}, null, {});`);
+  assert.equal(f.run('curLesson'), 13);
+  assert.equal(f.run('courseTab'), 'aulas');
+  f.run('course(10).sequential = true; ACTIONS.resume({id: "10"}, null, {})');
+  assert.equal(f.run('curLesson'), 12);
+});
+test('the last lesson opens a pending exam and a passed exam leaves the queue', () => {
+  const f = fixture();
+  f.run('S.progress.find(p => p.lessonId === 51).at = 500; VIEWS.home()');
+  assert.match(f.html(), /Abrir avaliação/);
+  f.run('ACTIONS.resume({id: "50"}, null, {})');
+  assert.equal(f.run('courseTab'), 'prova');
+  assert.equal(f.run('curCourse'), 50);
+  f.run('S.attempts.push({courseId:50,userId:1,passed:true}); VIEWS.home()');
+  assert.doesNotMatch(f.html(), /Abrir avaliação/);
+});
+test('paths group only my enrollments, sort by level and count courses with their exams', () => {
+  const f = fixture();
+  f.run(`course(10).level = 'avancado'; course(10).area = course(20).area = 'Área <A>';
+    VIEWS.paths()`);
+  assert.match(f.html(), /Área &lt;A&gt;/);
+  assert.match(f.html(), /1 de 2 cursos concluídos/);
+  assert.ok(f.html().indexOf('Integração') < f.html().indexOf('Segurança'));
+  assert.doesNotMatch(f.html(), /Curso particular|Padrão de serviço/);
+  const empty = fixture({empty:true});
+  empty.run('VIEWS.paths()');
+  assert.match(empty.html(), /Explorar catálogo/);
+});
+test('library protects unassigned files in the list and in the download action', async () => {
+  const f = fixture();
+  f.run(`course(10).materials = [{id:2,name:'Folha <A>'}];
+    course(40).materials = [{id:3,name:'Anexo privado'}]; VIEWS.library()`);
+  assert.match(f.html(), /Folha &lt;A&gt;/);
+  assert.match(f.html(), /Padrão de serviço/);
+  assert.doesNotMatch(f.html(), /Anexo privado/);
+  await assert.rejects(f.run("ACTIONS['mat-dl']({id:'40',mid:'3'})"), /Inscreva-se/);
+  await assert.rejects(f.run("ACTIONS['mat-dl']({id:'10',mid:'3'})"), /não encontrado/);
+});
+test('catalog ignores accents, hides private areas and clears incompatible filters', () => {
+  const f = fixture();
+  f.run("course(30).area = 'Área restrita'; FILTERS.C.q='seguranca'; VIEWS.courses()");
+  assert.match(f.html(), /Segurança/);
+  assert.doesNotMatch(f.html(), /Área restrita|Integração/);
+  f.run("FILTERS.C.status='nao'; VIEWS.mine()");
+  assert.match(f.html(), /Integração/);
+  assert.doesNotMatch(f.html(), /Padrão de serviço/);
+});
+test('routine notifications stay available without old badge alerts', () => {
+  const f = fixture();
+  f.ctx.save = () => {};
+  f.run(`S.notifications = [{userId:1,link:'#/profile',text:'🚀 Nova conquista: Primeiro passo!'},
+    {userId:1,text:'Aula publicada',at:1}]; renderChrome(); VIEWS.notifications()`);
+  assert.match(f.node('user-area').innerHTML,/corporate-unread">1</);
+  assert.match(f.html(), /Aula publicada/);
+  assert.doesNotMatch(f.html(), /Nova conquista/);
+  assert.equal(f.ctx.S.notifications[0].read, undefined);
+});

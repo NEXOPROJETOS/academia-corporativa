@@ -5,7 +5,6 @@
 const visibleCourses = (u) => S.courses.filter((c) => isStaff() || c.status === 'publicado' || isEnrolled(u.id, c.id));
 // Seletor de filtro: ao mudar, atualiza a lista na hora (veja o evento "input" na seção 9).
 const fsel = (label, key, opts, val) => `<label>${label}<select data-filter="${key}">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === val ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
-const ICON = { video: '▶', link: '🔗', texto: '📄' };
 const ytId = (url) => ((url || '').match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/))([\w-]{11})/) || [])[1] || '';
 const ANNOUNCEMENT_CATEGORIES = {
   novo: { label: 'NOVO', className: 'new' },
@@ -35,44 +34,89 @@ const announcementCard = (item, imageUrl = '') => {
 };
 
 // ---------- INÍCIO ----------
-// Indicadores de capacitação calculados apenas a partir dos dados disponíveis no contexto ativo.
-function developmentSummary(u) {
-  const mine = S.enrollments.filter((e) => e.userId === u.id)
-    .map((e) => ({ e, c: course(e.courseId), p: courseProg(u.id, e.courseId) })).filter((x) => x.c);
-  const pending = mine.filter((x) => !x.p.complete);
-  const required = pending.filter((x) => x.c.mandatory)
-    .sort((a, b) => (dueOf(a.e, a.c) || '9').localeCompare(dueOf(b.e, b.c) || '9'));
-  const minutes = [...new Set(S.progress.filter((p) => p.userId === u.id).map((p) => p.lessonId))]
-    .map(lesson).filter(Boolean).reduce((total, l) => total + Math.max(0, Number(l.duration) || 0), 0);
-  return { mine, pending, required, minutes: Math.round(minutes), completed: mine.length - pending.length,
-    next: pending.find((x) => x.p.done > 0) || pending[0] };
+// Mantém a ordem das aulas em caso de empate. Vídeos em andamento retomam na posição salva.
+function studyStep(u, c, p, completedAt) {
+  const lessons = lessonsOf(c.id);
+  let current = null, activity = 0, lastWatch = -1;
+  for (const lesson of lessons) {
+    const video = S.watch?.[u.id + ':' + lesson.id];
+    const watched = Number(video?.updatedAt) || (video?.pos > 0 ? 1 : 0);
+    activity = Math.max(activity, watched, completedAt.get(lesson.id) || 0);
+    if (watched > lastWatch && !completedAt.has(lesson.id) && !lockedLesson(lesson, lessons, u, c)) {
+      current = lesson;
+      lastWatch = watched;
+    }
+  }
+  return { current, activity, exam: p.total > 0 && p.done === p.total && !p.quizOk };
 }
-const corporateProgress = (p) => `<div class="corporate-progress" role="progressbar" aria-label="Aulas concluídas" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.pct}"><span style="width:${p.pct}%"></span></div>`;
+function developmentSummary(u) {
+  const completedAt = new Map();
+  for (const item of S.progress) {
+    if (item.userId === u.id) completedAt.set(item.lessonId,
+      Math.max(completedAt.get(item.lessonId) || 0, Number(item.at) || 0));
+  }
+  const mine = S.enrollments.filter(e => e.userId === u.id)
+    .map(e => ({ e, c: course(e.courseId), p: courseProg(u.id, e.courseId) })).filter(x => x.c);
+  const pending = mine.filter(x => !x.p.complete);
+  const required = pending.filter(x => x.c.mandatory)
+    .sort((a, b) => (dueOf(a.e, a.c) || '9').localeCompare(dueOf(b.e, b.c) || '9'));
+  const minutes = [...completedAt.keys()].map(lesson).filter(Boolean)
+    .reduce((total, l) => total + Math.max(0, Number(l.duration) || 0), 0);
+  const steps = pending.map(x => ({ ...x, ...studyStep(u, x.c, x.p, completedAt) }))
+    .filter(x => x.current || x.exam)
+    .sort((a, b) => b.activity - a.activity || Number(!!b.p.done) - Number(!!a.p.done)
+      || Number(a.exam) - Number(b.exam) || (dueOf(a.e, a.c) || '9').localeCompare(dueOf(b.e, b.c) || '9'));
+  return { mine, pending, required, minutes: Math.round(minutes), completed: mine.length - pending.length, next: steps[0] };
+}
+const corporateProgress = p => `<div class="corporate-progress" role="progressbar" aria-label="Aulas concluídas" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.pct}"><span style="width:${p.pct}%"></span></div>`;
+function studyHero({ next, mine, pending }) {
+  if (!next) {
+    const hint = !mine.length ? 'Você ainda não está inscrito em cursos. Encontre a primeira aula no catálogo.'
+      : pending.length ? 'As aulas dos seus cursos ainda não estão disponíveis.' : 'Você concluiu todos os seus cursos. Explore novas áreas no catálogo.';
+    return `<section class="study-hero"><div><span class="ac-label">Academia Corporativa</span>
+      <h2>O que você quer aprender hoje?</h2><p>${hint}</p>
+      <a href="#/courses">Explorar catálogo ${academyIcon('arrow')}</a></div></section>`;
+  }
+  const { c, current, exam, p, activity } = next;
+  const resume = p.done || activity;
+  return `<section class="study-hero"><div>
+    <span class="ac-label">${resume ? 'Continue aprendendo' : 'Comece por aqui'}</span>
+    <h2>${esc(c.title)}</h2>
+    <p>${exam ? 'Aulas concluídas · Falta a avaliação final' : esc(current.title)}</p>
+    <div class="study-progress">${corporateProgress(p)}<strong>${p.pct}%</strong><span>${p.done} de ${p.total} aulas</span></div>
+    <a href="#/course/${c.id}" data-action="resume" data-id="${c.id}">${exam ? 'Abrir avaliação' : resume ? 'Continuar aula' : 'Iniciar curso'} ${academyIcon('arrow')}</a>
+  </div></section>`;
+}
+ACTIONS.resume = (data, el, event) => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  const step = developmentSummary(me()).next;
+  if (step?.c.id !== Number(data.id)) return;
+  curCourse = step.c.id;
+  curLesson = step.current?.id || null;
+  courseTab = step.exam ? 'prova' : 'aulas';
+};
 VIEWS.home = () => {
-  const u = me(), d = developmentSummary(u), next = d.next;
+  const u = me(), d = developmentSummary(u);
+  const discover = visibleCourses(u).filter(c => c.status === 'publicado' && !isEnrolled(u.id, c.id))
+    .sort((a, b) => b.createdAt - a.createdAt).slice(0, 3);
+  const cards = discover.length ? discover : d.pending.map(x => x.c).filter(c => c.id !== d.next?.c.id).slice(0, 3);
   app.innerHTML = `<div class="corporate-home">
-    <header class="corporate-page-heading"><span class="academy-eyebrow">MEU AMBIENTE DE APRENDIZAGEM</span><h1>Olá, ${esc(u.name.split(' ')[0])}.</h1><p>Seu próximo passo começa aqui.</p></header>
-    <section class="corporate-section academy-hero">
-      <span class="academy-eyebrow">DESENVOLVIMENTO CONTÍNUO</span><h2 class="academy-hero-title">Conhecimento que transforma o trabalho.</h2>
-      <div class="corporate-section-heading"><h2>Continue aprendendo</h2><a href="#/mine">Ver treinamentos</a></div>
-      ${next ? `<div class="corporate-continue"><div class="corporate-continue-details">
-        <span class="corporate-category">${esc(next.c.area || CAT[next.c.category] || 'Curso')}</span>
-        <h3>${esc(next.c.title)}</h3>
-        <div class="corporate-progress-label"><span>${next.p.done} de ${next.p.total} aulas concluídas${next.p.quizOk ? '' : ' · Prova pendente'}</span><strong>${next.p.pct}%</strong></div>
-        ${corporateProgress(next.p)}</div>
-        <a class="corporate-primary" href="#/course/${next.c.id}">${next.p.done ? 'Continuar' : 'Iniciar'}</a></div>`
-        : `<div class="corporate-empty"><p>${d.mine.length ? 'Você não tem treinamentos em andamento.' : 'Você ainda não está inscrito em treinamentos.'}</p><a class="corporate-primary" href="#/courses">Explorar conhecimento</a></div>`}
-    </section>
-    <section class="corporate-section">
-      <div class="corporate-section-heading"><h2>Treinamentos obrigatórios</h2>${d.required.length ? '<a href="#/mine">Ver todos</a>' : ''}</div>
-      ${d.required.length ? `<div class="corporate-required-list">${d.required.slice(0,4).map(({c,e,p}) => `<div class="corporate-required-row"><div><a href="#/course/${c.id}">${esc(c.title)}</a><small>${p.done}/${p.total} aulas concluídas${p.quizOk ? '' : ' · Prova pendente'}</small></div><div>${dueTag(dueOf(e,c)) || '<span class="corporate-status">Sem prazo definido</span>'}</div></div>`).join('')}</div>` : '<p class="corporate-empty">Nenhum treinamento obrigatório pendente.</p>'}
-    </section>
-    <section class="academy-discover"><div class="corporate-section-heading"><h2>Explore novos conhecimentos</h2><a href="#/courses">Ver catálogo</a></div><div class="course-grid">${visibleCourses(u).filter(c => c.status === 'publicado' && !isEnrolled(u.id,c.id)).slice(0,3).map(c => courseCard(c,u)).join('') || '<p class="muted">Nenhum novo curso disponível.</p>'}</div></section>
+    <header class="corporate-page-heading corporate-section-heading"><h1>Olá, ${esc(u.name.trim().split(/\s+/)[0])}.</h1>
+      <a href="#/profile">Meu desenvolvimento ${academyIcon('arrow')}</a></header>
+    ${studyHero(d)}
+    ${cards.length ? `<section class="ac-discover"><div class="corporate-section-heading">
+      <h2>${discover.length ? 'Explore novos cursos' : 'Seus outros cursos'}</h2><a href="#/${discover.length ? 'courses' : 'mine'}">${discover.length ? 'Ver catálogo' : 'Ver todos'} ${academyIcon('arrow')}</a></div>
+      <div class="course-grid">${cards.map(c => courseCard(c, u)).join('')}</div></section>` : ''}
+    ${d.required.length ? `<section class="corporate-section">
+      <div class="corporate-section-heading"><h2>Treinamentos obrigatórios</h2><a href="#/mine">Ver todos</a></div>
+      <div class="corporate-required-list">${d.required.slice(0,4).map(({c,e,p}) => `<div class="corporate-required-row"><div><a href="#/course/${c.id}">${esc(c.title)}</a><small>${p.done}/${p.total} aulas concluídas${p.quizOk ? '' : ' · Prova pendente'}</small></div><div>${dueTag(dueOf(e,c)) || '<span class="corporate-status">Sem prazo definido</span>'}</div></div>`).join('')}</div>
+    </section>` : '<p class="muted small">Nenhum treinamento obrigatório pendente.</p>'}
+    <details class="ac-summary"><summary>Resumo do meu progresso</summary>
     <section class="corporate-metrics" aria-label="Indicadores de capacitação">
       <div><span>Cursos concluídos</span><strong>${d.completed}<small> / ${d.mine.length}</small></strong><small>Dos cursos inscritos</small></div>
       <div><span>Carga horária concluída</span><strong>${fmtDur(d.minutes)}</strong><small>Duração das aulas concluídas</small></div>
       <div><span>Pendências obrigatórias</span><strong>${d.required.length}</strong><small>${d.required.length ? 'Treinamentos a concluir' : 'Nenhuma pendência obrigatória'}</small></div>
-    </section>
+    </section></details>
   </div>`;
 };
 ACTIONS.checkin = async () => { const t = LOCAL_MODE ? checkin(me().id) : await rpc('daily_checkin'); if (t) toast(`Check-in feito! +${t} pontos`); renderChrome(); rerender(); };
@@ -90,13 +134,22 @@ VIEWS.updates = async () => {
 
 // ---------- CATÁLOGO DE CURSOS ("Cursos" e "Meus cursos") ----------
 let catalogMode = 'all';
-VIEWS.courses = () => { catalogMode = 'all'; viewCatalog(); };
-VIEWS.mine = () => { catalogMode = 'mine'; viewCatalog(); };
+function resetCourseFilters() {
+  Object.assign(FILTERS.C, { q: '', area: '', level: '', status: '', cat: '', sort: 'recent' });
+}
+ACTIONS['clear-courses'] = () => { resetCourseFilters(); viewCatalog(); };
+function openCatalog(mode) {
+  if (mode !== catalogMode) resetCourseFilters();
+  catalogMode = mode;
+  viewCatalog();
+}
+VIEWS.courses = () => openCatalog('all');
+VIEWS.mine = () => openCatalog('mine');
 // Aplica busca, filtros e ordenação.
 function filterCourses(u) {
   const f = FILTERS.C; let L = visibleCourses(u);
   if (catalogMode === 'mine') L = L.filter((c) => isEnrolled(u.id, c.id));
-  const q = f.q.toLowerCase().trim(); if (q) L = L.filter((c) => `${c.title} ${c.description} ${c.area} ${c.instructor}`.toLowerCase().includes(q));
+  const q = searchKey(f.q); if (q) L = L.filter((c) => searchKey([c.title, c.description, c.area, c.instructor].join(' ')).includes(q));
   if (f.cat) L = L.filter((c) => c.category === f.cat); if (f.area) L = L.filter((c) => c.area === f.area); if (f.level) L = L.filter((c) => c.level === f.level);
   const st = { inscritos: (c) => isEnrolled(u.id, c.id), nao: (c) => !isEnrolled(u.id, c.id), andamento: (c) => isEnrolled(u.id, c.id) && !courseProg(u.id, c.id).complete && courseProg(u.id, c.id).done > 0,
     concluidos: (c) => courseProg(u.id, c.id).complete, obrigatorios: (c) => c.mandatory, favoritos: (c) => isFav(u.id, c.id) }[f.status];
@@ -107,17 +160,15 @@ function filterCourses(u) {
 const courseListHTML = () => {
   const u = me(), L = filterCourses(u), count = $('course-result-count');
   if (count) count.textContent = `${L.length} ${L.length === 1 ? 'curso encontrado' : 'cursos encontrados'}`;
-  const grid = $('course-list');
-  if (grid) grid.classList.toggle('single-course-grid', L.length === 1);
-  return L.length ? L.map((c, i) => courseCard(c, u, i === 0)).join('') : `<div class="panel empty" style="grid-column:1/-1">${catalogMode === 'mine' ? 'Você ainda não está inscrito em nenhum curso (ou nenhum bate com o filtro).' : 'Nenhum curso encontrado.'}</div>`;
+  return L.length ? L.map(c => courseCard(c, u)).join('') : `<div class="panel empty" style="grid-column:1/-1">Nenhum curso encontrado. <button class="btn ghost small" data-action="clear-courses">Limpar filtros</button></div>`;
 };
 REFRESH.C = () => { $('course-list').innerHTML = courseListHTML(); };
 function viewCatalog() {
-  const f = FILTERS.C, areas = [...new Set(S.courses.map((c) => c.area).filter(Boolean))].sort();
+  const f = FILTERS.C, areas = [...new Set(visibleCourses(me()).map((c) => c.area).filter(Boolean))].sort();
   const mine = catalogMode === 'mine', resultCount = filterCourses(me()).length;
-  app.innerHTML = `<header class="corporate-page-heading corporate-catalog-heading"><div><h1>${mine ? 'Treinamentos' : 'Conhecimento'}</h1><p>${mine ? 'Acompanhe seus cursos e retome de onde parou.' : 'Consulte cursos, padrões de serviço e conteúdos disponíveis.'}</p></div>
+  app.innerHTML = `<header class="corporate-page-heading corporate-catalog-heading"><div><h1>${mine ? 'Meus cursos' : 'Catálogo'}</h1><p>${mine ? 'Acompanhe seus cursos e retome de onde parou.' : 'Conhecimento por área, nível e formato.'}</p></div>
       <div class="actions">${mine ? '<a class="btn ghost" href="#/courses">Explorar catálogo</a>' : '<a class="btn ghost" href="#/videos">Vídeos</a><a class="btn ghost" href="#/updates">Atualizações</a>'}${isStaff() ? '<button class="btn" data-action="course-new">+ Criar curso</button>' : ''}</div></header>
-    <div class="catalog-tools"><label class="catalog-search"><span aria-hidden="true">⌕</span><input data-filter="C.q" value="${esc(f.q)}" placeholder="Busque por curso, tema ou instrutor..."></label>
+    <div class="catalog-tools"><label class="catalog-search">${academyIcon('search')}<input type="search" aria-label="Buscar no catálogo" data-filter="C.q" value="${esc(f.q)}" placeholder="Busque por curso, tema ou instrutor..."></label>
       <details class="course-filters"><summary><span aria-hidden="true">☷</span> Filtrar e ordenar</summary><div class="course-filter-grid">
         ${fsel('Tipo de conteúdo', 'C.cat', [['', 'Todos os tipos'], ['curso', 'Cursos'], ['padrao_servico', 'Padrões de serviço']], f.cat)}
         ${fsel('Área', 'C.area', [['', 'Todas as áreas'], ...areas.map((a) => [a, a])], f.area)}
@@ -125,26 +176,65 @@ function viewCatalog() {
         ${fsel('Seu progresso', 'C.status', [['', 'Todas as situações'], ['andamento', 'Em andamento'], ['concluidos', 'Concluídos'], ['obrigatorios', 'Obrigatórios'], ['favoritos', 'Favoritos'], ...(catalogMode === 'all' ? [['inscritos', 'Inscrito'], ['nao', 'Não inscrito']] : [])], f.status)}
         ${fsel('Ordenar por', 'C.sort', [['recent', 'Mais recentes'], ['title', 'Título (A-Z)'], ['popular', 'Mais populares'], ['rating', 'Melhor avaliados']], f.sort)}</div></details>
     </div>
-    <div class="catalog-results-heading"><h2>${mine ? 'Meus cursos' : 'Cursos disponíveis'}</h2><span class="catalog-result-count" id="course-result-count"></span></div>
+    <div class="catalog-results-heading"><h2>${mine ? 'Suas inscrições' : 'Cursos disponíveis'}</h2><span class="catalog-result-count" id="course-result-count"></span></div>
     <div class="grid course-grid" id="course-list">${courseListHTML()}</div>`;
   $('course-result-count').textContent = `${resultCount} ${resultCount === 1 ? 'curso encontrado' : 'cursos encontrados'}`;
-  $('course-list').classList.toggle('single-course-grid', resultCount === 1);
 }
-// Cartão de curso (clicável). O botão de favorito tem ação própria.
+// Capas locais por assunto. Cursos sem correspondência usam uma capa abstrata.
+const searchKey = text => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+function courseImage(c) {
+  const subject = searchKey([c.title, c.area].join(' '));
+  if (/seguranc|prevenc|acidente|\bepi\b|\bnr[ -]?\d/.test(subject)) return 'safety';
+  if (/inventario|estoque|recebimento|conferencia|expedicao|codigo de barras/.test(subject)) return 'inventory';
+  if (/lideranca|comunicacao|integracao|pessoas|equipe|gestao|atendimento/.test(subject)) return 'team';
+  if (/logistica|operac|armazen|empilhadeira/.test(subject)) return 'operations';
+  return 'abstract';
+}
 function courseCard(c, u) {
-  const en = enrollment(u.id, c.id), p = courseProg(u.id, c.id), r = avgRating(c.id), fav = isFav(u.id, c.id);
+  const en = enrollment(u.id, c.id), p = courseProg(u.id, c.id), fav = isFav(u.id, c.id);
+  const hours = courseHours(c.id);
   return `<article class="corporate-course">
-    <a class="academy-cover academy-cover-${Math.abs(Number(c.id)||0)%4}" href="#/course/${c.id}" aria-label="${esc(c.title)}"><span aria-hidden="true"></span><small>${esc(c.area || CAT[c.category] || 'Curso')}</small></a>
-    <div class="corporate-course-top"><span class="corporate-category">${esc(CAT[c.category] || 'Curso')}${c.area ? ' · ' + esc(c.area) : ''}</span>
-      <button class="corporate-favorite ${fav ? 'on' : ''}" data-action="fav" data-id="${c.id}" aria-pressed="${fav}" aria-label="${fav ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}">${fav ? '★' : '☆'}</button></div>
+    <div class="ac-cover ac-cover-${courseImage(c)}" aria-hidden="true"></div>
+    <button class="corporate-favorite" data-action="fav" data-id="${c.id}" aria-pressed="${fav}" aria-label="${fav ? 'Remover dos favoritos' : 'Adicionar aos favoritos'} · ${esc(c.title)}">${academyIcon('bookmark')}</button>
+    <span class="ac-label">${esc(c.area || CAT[c.category] || 'Curso')}</span>
     <h3><a href="#/course/${c.id}">${esc(c.title)}</a></h3>
-    <div class="corporate-course-meta">${p.total} ${p.total === 1 ? 'aula' : 'aulas'} · ${fmtDur(courseHours(c.id))}</div>
-    <div class="course-card-tags">${tag(LEVELS[c.level] || 'Todos os níveis')}${c.mandatory ? tag('Obrigatório', 'course-required') : ''}${c.status !== 'publicado' ? tag('Rascunho', 'warn') : ''}${p.complete ? tag('Concluído', 'ok') : ''}</div>
-    ${c.description ? `<p class="corporate-course-description">${esc(c.description)}</p>` : ''}
-    ${en ? `<div class="corporate-course-progress"><div class="corporate-progress-label"><span>${p.pct}% das aulas concluídas</span>${dueTag(dueOf(en,c),p.complete)}</div>${corporateProgress(p)}</div>` : ''}
-    <div class="corporate-course-footer"><small>${r.n ? 'Avaliação: ' + r.avg.toFixed(1) + '/5' : esc(c.instructor || '')}</small><a href="#/course/${c.id}">${p.complete ? 'Revisar curso' : en ? 'Continuar' : 'Conhecer curso'}</a></div>
+    <div class="ac-meta">${academyIcon('mine')} ${p.total} ${p.total === 1 ? 'aula' : 'aulas'} ${hours ? academyIcon('clock') + fmtDur(hours) : ''} ${c.level ? ' · ' + esc(LEVELS[c.level]) : ''}</div>
+    ${c.mandatory ? tag('Obrigatório', 'course-required') : ''}${c.status !== 'publicado' ? tag('Rascunho', 'warn') : ''}
+    ${en ? `<div><div class="corporate-progress-label"><span>${p.complete ? 'Concluído' : p.total && p.done === p.total ? 'Avaliação pendente' : p.pct + '% das aulas'}</span>${dueTag(dueOf(en,c),p.complete)}</div>${corporateProgress(p)}</div>` : ''}
   </article>`;
 }
+
+// Trilhas são agrupamentos pessoais. Não criam matrículas nem mudam pré-requisitos.
+VIEWS.paths = () => {
+  const groups = new Map(), levels = Object.keys(LEVELS);
+  for (const item of developmentSummary(me()).mine) {
+    const name = item.c.area?.trim() || 'Formação geral';
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(item);
+  }
+  const rank = c => levels.includes(c.level) ? levels.indexOf(c.level) : levels.length;
+  app.innerHTML = `<header class="corporate-page-heading"><h1>Minhas trilhas</h1><p>Seus cursos agrupados por área, do nível inicial ao avançado.</p></header>
+    ${[...groups].map(([name, items]) => {
+      const count = items.filter(item => item.p.complete).length;
+      items.sort((a, b) => rank(a.c) - rank(b.c));
+      return `<section class="corporate-section"><div class="corporate-section-heading"><h2>${esc(name)}</h2><span class="muted small">${count} de ${items.length} ${items.length === 1 ? 'curso concluído' : 'cursos concluídos'}</span></div>
+        ${items.map(({c, p}, i) => `<a class="ac-step" href="#/course/${c.id}"><span class="corporate-initials">${p.complete ? '✓' : i + 1}</span><span>${esc(c.title)}
+          <small>${esc(LEVELS[c.level] || 'Todos os níveis')} · ${p.complete ? 'Concluído' : p.total && p.done === p.total ? 'Avaliação pendente' : p.done + ' de ' + p.total + ' aulas'}</small></span>${academyIcon('arrow')}</a>`).join('')}</section>`;
+    }).join('') || '<p>Ao se inscrever em um curso, você começa sua primeira trilha.</p>'}
+    <a class="btn ghost" href="#/courses">Explorar catálogo</a>`;
+};
+const canReadMaterials = c => c && (isStaff() || isEnrolled(me().id, c.id));
+VIEWS.library = () => {
+  const courses = visibleCourses(me());
+  const resources = courses.filter(canReadMaterials).flatMap(c => (c.materials || []).map(m =>
+    `<div class="corporate-required-row"><div><strong>${esc(m.name)}</strong><small>${esc(c.title)}</small></div>
+    <button class="btn ghost small" data-action="mat-dl" data-id="${c.id}" data-mid="${m.id}">Baixar</button></div>`));
+  const standards = courses.filter(c => c.category === 'padrao_servico');
+  app.innerHTML = `<header class="corporate-page-heading corporate-catalog-heading"><div><h1>Biblioteca</h1><p>Materiais de apoio e procedimentos para consultar no trabalho.</p></div>
+    <div class="actions"><a class="btn ghost" href="#/videos">Vídeos</a><a class="btn ghost" href="#/updates">Atualizações</a></div></header>
+    <section class="corporate-section"><h2>Arquivos dos cursos</h2><div class="corporate-required-list">${resources.join('') || '<p class="muted">Nenhum material disponível para baixar.</p>'}</div></section>
+    ${standards.length ? `<h2>Padrões de serviço</h2><div class="course-grid">${standards.map(c => courseCard(c, me())).join('')}</div>` : ''}`;
+};
 ACTIONS.go = (d) => { location.hash = d.href; };
 ACTIONS.fav = (d) => { const u = me(), id = Number(d.id); S.favorites = isFav(u.id, id) ? S.favorites.filter((f) => !(f.userId === u.id && f.courseId === id)) : [...S.favorites, { userId: u.id, courseId: id }]; save(); rerender(); };
 function refreshAvatarBuilder(builder, form) {
@@ -216,16 +306,17 @@ VIEWS.course = async (id) => {
   const mine = S.ratings.find((x) => x.userId === u.id && x.courseId === id)?.stars || 0;
   const tabs = [['aulas', 'Aulas'], ['sobre', 'Sobre e materiais'], ['discussao', `Discussão (${S.comments.filter((x) => x.courseId === id).length})`], ...(q ? [['prova', 'Prova']] : [])];
   const body = courseTab === 'sobre' ? tabSobre(c, canView) : courseTab === 'discussao' ? tabDiscussao(c, u, canView) : courseTab === 'prova' && q ? tabProva(c, u, canView, p) : tabAulas(c, ls, u, canView, preOk, pre);
-  app.innerHTML = `<div class="panel"><div class="spread" style="align-items:flex-start"><div style="flex:1 1 380px">
+  app.innerHTML = `<a class="ac-back" href="${en ? '#/mine' : '#/courses'}">← ${en ? 'Meus cursos' : 'Catálogo'}</a>
+    <div class="ac-classroom"><div class="spread" style="align-items:flex-start"><div style="flex:1 1 380px">
       <div class="tags">${tag(CAT[c.category], c.category === 'padrao_servico' ? 'service' : '')}${c.mandatory ? tag('Obrigatório', 'bad') : ''}${c.sequential ? tag('Aulas em sequência') : ''}${c.status !== 'publicado' ? tag('Rascunho', 'warn') : ''}${tag(LEVELS[c.level] || '')}</div>
       <h1 style="margin-top:8px">${esc(c.title)}</h1><p class="muted">${esc(c.description)}</p>
-      <div class="muted small">👤 ${esc(c.instructor || '—')} · 🏷 ${esc(c.area || 'Geral')} · ⏱ ${fmtDur(courseHours(id))} · 👥 ${S.enrollments.filter((e) => e.courseId === id).length} inscritos</div>
+      <div class="muted small">${[c.instructor, c.area, fmtDur(courseHours(id))].filter(Boolean).map(esc).join(' · ')}</div>
       <div class="stars" style="margin-top:6px">${r.n ? `<strong>★ ${r.avg.toFixed(1)}</strong> <span class="muted small">(${r.n})</span> ` : '<span class="muted small">Sem avaliações </span>'}${en ? [1, 2, 3, 4, 5].map((n) => `<button class="${n <= mine ? 'on' : ''}" data-action="rate" data-id="${id}" data-stars="${n}" aria-label="${n} estrelas">★</button>`).join('') : ''}</div></div>
       <div class="actions">${!en && !staff ? `<button class="btn" data-action="enroll" data-id="${id}" ${preOk ? '' : 'disabled'}>Inscrever-me</button>` : ''}${en && !staff ? `<button class="btn ghost small" data-action="unenroll" data-id="${id}">Cancelar inscrição</button>` : ''}
-        <button class="btn ghost small" data-action="fav" data-id="${id}">${isFav(u.id, id) ? '★ Favorito' : '☆ Favoritar'}</button>
+        <button class="btn ghost small" data-action="fav" data-id="${id}">${isFav(u.id, id) ? 'Salvo' : 'Salvar curso'}</button>
         ${staff ? `<button class="btn ghost small" data-action="course-edit" data-id="${id}">Editar curso</button><button class="btn ghost small" data-action="quiz-edit" data-id="${id}">${q ? 'Editar prova' : 'Criar prova'}</button><button class="btn ghost small" data-action="assign-open" data-id="${id}">Atribuir</button><button class="btn ghost small" data-action="course-publish" data-id="${id}">${c.status === 'publicado' ? 'Despublicar' : 'Publicar'}</button>` : ''}</div></div>
       ${pre && !preOk ? `<div class="notice" style="margin-top:12px">Pré-requisito: conclua primeiro <a href="#/course/${pre.id}">${esc(pre.title)}</a>.</div>` : ''}
-      ${en ? `<div style="margin-top:14px"><div class="bar"><span id="prog-bar" style="width:${p.pct}%"></span></div><div class="actions small muted" style="margin-top:4px"><span id="prog-text">${p.done}/${p.total} aulas · ${p.pct}%</span>${q ? (p.quizOk ? tag('Prova aprovada ✓', 'ok') : tag('Prova pendente', 'warn')) : ''}${dueTag(dueOf(en, c), p.complete)}${cert ? `<a class="btn gold small" href="#/certificate/${cert.code}">🎓 Ver certificado</a>` : ''}</div></div>` : ''}</div>
+      ${en ? `<div style="margin-top:14px"><div class="bar"><span id="prog-bar" style="width:${p.pct}%"></span></div><div class="actions small muted" style="margin-top:4px"><span id="prog-text">${p.done}/${p.total} aulas · ${p.pct}%</span>${q ? (p.quizOk ? tag('Prova aprovada ✓', 'ok') : tag('Prova pendente', 'warn')) : ''}${dueTag(dueOf(en, c), p.complete)}${cert ? `<a class="btn gold small" href="#/certificate/${cert.code}">Ver certificado</a>` : ''}</div></div>` : ''}</div>
     <div class="tabs">${tabs.map(([k, l]) => `<button class="${courseTab === k ? 'on' : ''}" data-action="ctab" data-tab="${k}">${l}</button>`).join('')}</div>${body}`;
   if (courseTab === 'aulas') await setupMedia();
 };
@@ -250,8 +341,10 @@ function tabAulas(c, ls, u, canView, preOk, pre) {
   const items = ls.map((x) => {
     let h = ''; const mod = x.module || ''; if (mod !== lastMod) { h = `<li class="mod">${esc(mod || 'Aulas')}</li>`; lastMod = mod; }
     const lk = lockedLesson(x, ls, u, c), dn = isDone(u.id, x.id);
-    return h + `<li class="l ${dn ? 'done' : ''} ${x.id === curLesson ? 'active' : ''} ${lk ? 'locked' : ''}" data-action="lesson" data-id="${x.id}"><span class="check">${dn ? '✓' : lk ? '🔒' : ''}</span>
-      <span>${ICON[x.type] || ''} ${esc(x.title)}</span><span class="pts">${x.duration ? x.duration + ' min' : ''}</span>
+    return h + `<li class="l ${dn ? 'done' : ''} ${x.id === curLesson ? 'active' : ''} ${lk ? 'locked' : ''}" data-id="${x.id}">
+      <button class="ac-lesson" data-action="lesson" data-id="${x.id}" ${x.id === curLesson ? 'aria-current="step"' : ''}>
+        <span class="check">${dn ? '✓' : ''}</span><span>${esc(x.title)}</span>
+        <small>${lk ? 'Bloqueada' : x.duration ? x.duration + ' min' : ''}</small></button>
       ${staff ? `<button class="btn ghost small" data-action="lesson-up" data-id="${x.id}" aria-label="Subir">↑</button><button class="btn ghost small" data-action="lesson-down" data-id="${x.id}" aria-label="Descer">↓</button><button class="btn ghost small" data-action="lesson-edit" data-id="${x.id}" aria-label="Editar">✎</button><button class="btn danger small" data-action="lesson-del" data-id="${x.id}" aria-label="Excluir">✕</button>` : ''}</li>`;
   }).join('');
   const main = canView ? lessonView(c, ls, lesson(curLesson), u) : panel(`<div class="empty"><p>Inscreva-se para acessar as aulas.</p><button class="btn" data-action="enroll" data-id="${c.id}" ${preOk ? '' : 'disabled'}>Inscrever-me</button></div>`);
@@ -293,6 +386,7 @@ async function setupMedia() {
   v.addEventListener('timeupdate', () => {
     const t = v.currentTime; if (!v.seeking && t >= last && t - last < 2) addRange(w.ranges, Math.floor(last), Math.ceil(t));
     last = t; w.pos = t; w.dur = v.duration || w.dur;
+    if (!v.paused && !v.seeking) w.updatedAt = Date.now();
     if (Date.now() - lastSave > 5000) { save(); lastSave = Date.now(); }
     if (!isDone(u.id, lid) && enough()) finishLesson(lid);
   });
@@ -315,8 +409,15 @@ async function finishLesson(lid) {
     } catch (error) { setTimeout(() => finishingLessons.delete(lid), 15000); throw error; } // não repete a chamada a cada tique do vídeo
   }
   const u = me(); if (!r) return;
-  toast('Aula concluída!'); if (r.cert) setTimeout(() => toast('🎓 Curso concluído! Seu certificado foi emitido.'), 2600);
+  toast('Aula concluída!'); if (r.cert) setTimeout(() => toast('Curso concluído! Seu certificado foi emitido.'), 2600);
   const li = document.querySelector(`.lessons li[data-id="${lid}"]`); if (li) { li.classList.add('done'); li.querySelector('.check').textContent = '✓'; }
+  const list = lessonsOf(lesson(lid).courseId);
+  const next = list[list.findIndex(item => item.id === lid) + 1];
+  const unlocked = next && document.querySelector(`.lessons li.locked[data-id="${next.id}"]`);
+  if (unlocked) {
+    unlocked.classList.remove('locked');
+    unlocked.querySelector('small').textContent = next.duration ? next.duration + ' min' : '';
+  }
   const p = courseProg(u.id, lesson(lid).courseId); if ($('prog-bar')) { $('prog-bar').style.width = p.pct + '%'; $('prog-text').textContent = `${p.done}/${p.total} aulas · ${p.pct}%`; }
   const a = $('lesson-actions'); if (a && !a.querySelector('.tag')) a.insertAdjacentHTML('afterbegin', tag('Concluída ✓', 'ok'));
   renderChrome();
@@ -347,7 +448,10 @@ FORMS.material = async (d, form) => {
   save(); toast('Material enviado.'); rerender();
 };
 ACTIONS['mat-dl'] = async (d) => {
-  const m = course(d.id).materials.find((x) => x.id === Number(d.mid));
+  const c = course(d.id);
+  if (!canReadMaterials(c)) fail('Inscreva-se para acessar os materiais.');
+  const m = c.materials?.find(x => x.id === Number(d.mid));
+  if (!m) fail('Material não encontrado.');
   if (m.filePath && !LOCAL_MODE) {
     const { data, error } = await backend.storage.from('course-materials').createSignedUrl(m.filePath, 300);
     if (error) fail(error.message); const response = await fetch(data.signedUrl); if (!response.ok) fail('Não foi possível baixar o material.');
@@ -590,9 +694,9 @@ VIEWS.profile = (id) => {
 
 // ---------- NOTIFICAÇÕES ----------
 VIEWS.notifications = () => {
-  const u = me(), L = S.notifications.filter((n) => n.userId === u.id).slice().reverse().slice(0, 100);
+  const all = learningNotifications(me().id), L = all.reverse().slice(0, 100);
   app.innerHTML = `<div class="page-head"><h1>Notificações</h1></div>${panel(L.length ? L.map((n) => `<div class="spread" style="padding:9px 0;border-bottom:1px solid var(--line)"><div>${n.read ? '' : '● '}${n.link ? `<a href="${esc(n.link)}">${esc(n.text)}</a>` : esc(n.text)}</div><span class="muted small">${fmtDate(n.at)}</span></div>`).join('') : '<div class="empty">Nada por aqui ainda.</div>')}`;
-  S.notifications.forEach((n) => { if (n.userId === u.id) n.read = true; }); save(); // marca como lidas ao abrir
+  all.forEach(n => { n.read = true; }); save(); // marca como lidas ao abrir
 };
 
 // ---------- MINHA CONTA ----------

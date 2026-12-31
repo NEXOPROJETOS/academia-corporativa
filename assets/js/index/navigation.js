@@ -79,6 +79,7 @@ async function handleOrganizationalContextChange(field, value) {
   $('app').innerHTML = '<div class="panel empty" role="status" aria-live="polite">Atualizando o escopo dos dados…</div>';
   try {
     await changeOrganizationalContext(next.organizationId, next.unitId, next.sectorId);
+    if (typeof resetCourseFilters === 'function') resetCourseFilters();
   } catch (error) {
     toast(error.message || 'Não foi possível trocar a organização.', true);
   } finally {
@@ -88,26 +89,56 @@ async function handleOrganizationalContextChange(field, value) {
 }
 ACTIONS['reload-organization-context'] = () => location.reload();
 // Navegação da academia: mantém os controles organizacionais e os acessos por função.
+// Ícones de traço, sem dependência de rede. Os rótulos ficam nos controles.
+const academyIcons = {
+  home: 'M3 10l9-7 9 7v10H15v-7H9v7H3Z',
+  mine: 'M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1ZM12 6v14',
+  courses: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  paths: 'M6 6h10a3 3 0 0 1 0 6H8a3 3 0 0 0 0 6h12m-3-3 3 3-3 3M6 4a2 2 0 1 0 0 4 2 2 0 1 0 0-4',
+  library: 'M4 4v16M9 4v16M14 4l5 16',
+  certificates: 'M7 14l-1 8 6-3 6 3-1-8M19 9a7 7 0 1 1-14 0 7 7 0 1 1 14 0M9 9l2 2 4-4',
+  admin: 'M4 20V10m8 10V4m8 16v-6',
+  bookmark: 'M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4Z',
+  arrow: 'M4 12h16m-7-7 7 7-7 7',
+  clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
+  bell: 'M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20q2 2 4 0',
+  user: 'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0',
+  exit: 'M10 4H4v16h6m0-8h11m-4-4 4 4-4 4',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6'
+};
+function academyIcon(name) {
+  return `<svg class="ac-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${academyIcons[name]}"/></svg>`;
+}
+
+// Não altera os registros de conquistas legados.
+function learningNotifications(uid) {
+  return S.notifications.filter(n => n.userId === uid &&
+    !(n.link === '#/profile' && /Nova conquista:|Você subiu para o nível/.test(n.text)));
+}
 function renderChrome() {
   const u = me(); applyTheme();
   document.body.classList.toggle('corporate-session', !!u);
   if (!u) { nav.innerHTML = ''; $('user-area').innerHTML = ''; return; }
   const cur = location.hash.split('/')[1] || 'home';
-  const L = (h, l, pages) => {
-    const active = pages.includes(cur);
-    return `<a href="#/${h}" class="${active ? 'active' : ''}"${active ? ' aria-current="page"' : ''}>${l}</a>`;
+  const link = (href, label, related = []) => {
+    const page = href.split('/')[0], active = cur === page || related.includes(cur);
+    return `<a href="#/${href}"${active ? ' class="active" aria-current="page"' : ''}>${academyIcon(page)}${label}</a>`;
   };
-  nav.innerHTML = L('home', 'Meu desenvolvimento', ['home']) +
-    L('mine', 'Treinamentos', ['mine', 'course', 'quiz']) +
-    L('courses', 'Conhecimento', ['courses', 'videos', 'updates']) +
-    L('certificates', 'Certificados', ['certificates', 'certificate']) +
-    (isStaff() ? L('admin/dashboard', isAdmin() ? 'Administração' : 'Gestão', ['admin']) : '');
-  const unread = S.notifications.filter((n) => n.userId === u.id && !n.read).length;
-  $('user-area').innerHTML = `${organizationalContextControls()}
-    <a class="user-link corporate-user" href="#/profile"><span class="corporate-initials" aria-hidden="true">${esc(initials(u.name))}</span><span class="corporate-user-text"><strong>${esc(u.name)}</strong><small>${esc(u.jobTitle || ROLE[u.role] || '')}</small></span></a>
-    <a class="corporate-utility" href="#/notifications">Notificações${unread ? `<span class="corporate-unread">${unread}</span>` : ''}</a>
-    <a class="corporate-utility" href="#/account">Minha conta</a>
-    <button class="corporate-utility corporate-logout" data-action="logout">Sair</button>`;
+  nav.innerHTML = `<span class="ac-nav-title">Meu desenvolvimento</span>` +
+    link('home', 'Início') + link('mine', 'Meus cursos', ['course', 'quiz']) +
+    link('paths', 'Minhas trilhas') + link('certificates', 'Certificados', ['certificate']) +
+    '<span class="ac-nav-title">Explorar</span>' + link('courses', 'Catálogo') +
+    link('library', 'Biblioteca', ['videos', 'updates']) +
+    (isStaff() ? link('admin/dashboard', isAdmin() ? 'Administração' : 'Gestão') : '');
+  const unread = learningNotifications(u.id).filter(n => !n.read).length;
+  const context = organizationalContextControls();
+  const org = O.organizations.find(item => item.id === O.context.organizationId);
+  const expanded = $('org-switch')?.open || !org;
+  $('user-area').innerHTML = `${context ? `<details id="org-switch" ${expanded ? 'open' : ''}><summary>${esc(org?.name || 'Selecionar organização')}</summary>${context}</details>` : ''}
+    <a class="corporate-utility" href="#/notifications">${academyIcon('bell')}Notificações${unread ? `<span class="corporate-unread">${unread}</span>` : ''}</a>
+    <a class="corporate-utility" href="#/account">${academyIcon('user')}Minha conta</a>
+    <div class="ac-account"><a class="user-link corporate-user" href="#/profile"><span class="corporate-initials" aria-hidden="true">${esc(initials(u.name))}</span><span class="corporate-user-text"><strong>${esc(u.name)}</strong><small>${esc(u.jobTitle || ROLE[u.role] || '')}</small></span></a>
+    <button class="corporate-utility" data-action="logout" aria-label="Sair" title="Sair">${academyIcon('exit')}</button></div>`;
 }
 // Navega para um endereço (se já está nele, apenas redesenha).
 const go = (h) => (location.hash === h ? route() : (location.hash = h));
@@ -150,16 +181,15 @@ VIEWS.resetPassword = () => {
 };
 
 // ---------- Login e cadastro ----------
+function authStory() {
+  return `<div class="ac-welcome"><span class="ac-label">${esc(S.settings.platformName)}</span>
+    <h1>Aprenda no seu ritmo.</h1><p>Da integração à reciclagem, encontre as aulas e os procedimentos da sua equipe.</p></div>`;
+}
 function viewLogin() {
   app.innerHTML = `<section class="auth-screen">
-    <div class="auth-story"><span class="eyebrow">ACADEMIA CORPORATIVA · APRENDIZADO CONTÍNUO</span>
-      <h1>Seu próximo passo começa <span>por aqui.</span></h1>
-      <p>Aprenda no seu ritmo, desenvolva novas habilidades e transforme conhecimento em possibilidades.</p>
-      <div class="auth-note"><span class="auth-note-icon">✳</span><span><strong>Aprender muda tudo.</strong><br>Uma aula de cada vez, no seu tempo.</span></div>
-      <div class="auth-orbit auth-orbit-one"></div><div class="auth-orbit auth-orbit-two"></div>
-    </div>
-    <div class="auth panel"><span class="eyebrow">BOM TER VOCÊ DE VOLTA</span><h2>Entre na sua conta</h2>
-      <p class="muted">Continue de onde parou e siga evoluindo.</p>
+    ${authStory()}
+    <div class="auth panel"><h2>Entre na sua conta</h2>
+      <p class="muted">Use seu e-mail e sua senha de acesso.</p>
       ${LOCAL_MODE ? '<div class="notice">Modo de teste local — e-mail: <strong>admin@local.test</strong> · senha: <strong>admin123</strong>. Seus dados ficam salvos somente neste navegador.</div>' : ''}
       <form data-form="login">
         <label>E-mail<input name="email" type="email" autocomplete="username" placeholder="voce@empresa.com.br" required></label>
@@ -173,12 +203,8 @@ function viewLogin() {
 function viewRegister() {
   if (!S.settings.openSignup) return viewLogin();
   app.innerHTML = `<section class="auth-screen">
-    <div class="auth-story"><span class="eyebrow">UM NOVO COMEÇO</span><h1>Invista em você. <span>O futuro acompanha.</span></h1>
-      <p>Faça parte de uma jornada de aprendizado feita para levar você mais longe.</p>
-      <div class="auth-note"><span class="auth-note-icon">✳</span><span><strong>Conhecimento que abre caminhos.</strong><br>Descubra o que você pode construir.</span></div>
-      <div class="auth-orbit auth-orbit-one"></div><div class="auth-orbit auth-orbit-two"></div>
-    </div>
-    <div class="auth panel"><span class="eyebrow">VAMOS COMEÇAR</span><h2>Crie seu acesso</h2>
+    ${authStory()}
+    <div class="auth panel"><h2>Crie seu acesso</h2>
       <p class="muted">Preencha seus dados para entrar na plataforma.</p>
       <div class="notice">A conta será criada como aluno. Um administrador poderá ajustar seu perfil depois.</div>
       <form data-form="register">
