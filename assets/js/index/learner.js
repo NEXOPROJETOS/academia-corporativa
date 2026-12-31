@@ -69,56 +69,101 @@ function developmentSummary(u) {
   return { mine, pending, required, minutes: Math.round(minutes), completed: mine.length - pending.length, next: steps[0] };
 }
 const corporateProgress = p => `<div class="corporate-progress" role="progressbar" aria-label="Aulas concluídas" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.pct}"><span style="width:${p.pct}%"></span></div>`;
-function studyHero({ next, mine, pending }) {
-  if (!next) {
-    const hint = !mine.length ? 'Você ainda não está inscrito em cursos. Encontre a primeira aula no catálogo.'
-      : pending.length ? 'As aulas dos seus cursos ainda não estão disponíveis.' : 'Você concluiu todos os seus cursos. Explore novas áreas no catálogo.';
-    return `<section class="study-hero"><div><span class="ac-label">Academia Corporativa</span>
-      <h2>O que você quer aprender hoje?</h2><p>${hint}</p>
-      <a href="#/courses">Explorar catálogo ${academyIcon('arrow')}</a></div></section>`;
-  }
-  const { c, current, exam, p, activity } = next;
-  const resume = p.done || activity;
-  return `<section class="study-hero"><div>
-    <span class="ac-label">${resume ? 'Continue aprendendo' : 'Comece por aqui'}</span>
-    <h2>${esc(c.title)}</h2>
-    <p>${exam ? 'Aulas concluídas · Falta a avaliação final' : esc(current.title)}</p>
-    <div class="study-progress">${corporateProgress(p)}<strong>${p.pct}%</strong><span>${p.done} de ${p.total} aulas</span></div>
-    <a href="#/course/${c.id}" data-action="resume" data-id="${c.id}">${exam ? 'Abrir avaliação' : resume ? 'Continuar aula' : 'Iniciar curso'} ${academyIcon('arrow')}</a>
-  </div></section>`;
+function programFor(c, u) {
+  const lessons = lessonsOf(c.id);
+  return `<ol class="syllabus">${lessons.map((l,i) => {
+    const done = isDone(u.id,l.id), locked = lockedLesson(l,lessons,u,c);
+    return `<li><button type="button" data-action="jump-to-lesson" data-id="${l.id}" ${locked?'disabled':''}>
+      <span class="number">${done?'✓':i+1}</span><span>${esc(l.title)}
+      <small>${locked?'Conclua a aula anterior':done?'Concluída':fmtDur(l.duration)}</small></span>
+      ${locked?'':academyIcon('arrow')}</button></li>`;
+  }).join('')}</ol>`;
 }
+ACTIONS.program = d => {
+  const c = course(d.id), u = me();
+  if (!u || !c || !isEnrolled(u.id,c.id)) return;
+  openModal(c.title, programFor(c,u));
+};
+ACTIONS['jump-to-lesson'] = d => {
+  const l = lesson(d.id), u = me();
+  const c = l && course(l.courseId);
+  if (!u || !l || !c || !isEnrolled(u.id,c.id) || lockedLesson(l,lessonsOf(c.id),u,c)) return;
+  curCourse = l.courseId; curLesson = l.id; courseTab = 'aulas';
+  closeModal(); go('#/course/'+curCourse);
+};
+const warehouseArt = () => '<img class="plan" src="assets/img/operacoes.svg" alt="Ilustração do fluxo de materiais em um armazém, do recebimento à expedição." width="600" height="366">';
+function studyHero({next,mine,pending}) {
+  if (!next) return `<section class="opening"><div class="opening-inner"><div class="current">
+    <div class="context-line">${academyIcon('mine')} Meu desenvolvimento</div><h1>${pending.length?'Aulas a publicar':mine.length?'Cursos em dia':'Seu primeiro curso'}</h1>
+    <p class="chapter">${pending.length?'Os conteúdos das suas matrículas ainda não estão disponíveis.':mine.length?'Você concluiu seus cursos.':'Você ainda não está inscrito em cursos.'}</p>
+    <div class="study-actions"><a class="return" href="#/courses">Ver catálogo ${academyIcon('arrow')}</a></div>
+    </div>${warehouseArt()}</div></section>`;
+  const {c,p,current,exam} = next;
+  const pos = exam ? 0 : lessonsOf(c.id).findIndex(l => l.id === current.id)+1;
+  const headline = exam ? 'Avaliação final' : current.title || c.title;
+  const words = String(headline).trim().split(/\s+/);
+  // A segunda parte do título recebe o tratamento editorial quando a frase permite.
+  const pivot = words.length >= 4 && words.join(' ').length <= 74 ? Math.ceil(words.length / 2) : 0;
+  const title = pivot ? esc(words.slice(0,pivot).join(' '))+' <em>'+esc(words.slice(pivot).join(' '))+'</em>' : esc(headline);
+  const theme = courseImage(c);
+  return `<section class="opening"><div class="opening-inner">
+    <div class="current"><div class="context-line">${academyIcon('mine')} ${esc(c.title)}</div>
+      <h1 aria-label="${esc(headline)}">${title}</h1>
+      <div class="chapter">${exam ? 'Você já concluiu todas as aulas.' : `Aula ${pos} de ${p.total}<span aria-hidden="true">·</span>${academyIcon('clock')} ${fmtDur(current.duration)}`}</div>
+      <div class="study-actions"><a class="return" data-action="resume" href="#/course/${c.id}" data-id="${c.id}">${exam?'Abrir avaliação':p.done || next.activity?'Continuar aula':'Iniciar curso'} ${academyIcon('arrow')}</a>
+        ${p.total ? `<button type="button" data-action="program" aria-haspopup="dialog" data-id="${c.id}">Ver aulas</button>` : ''}</div>
+    </div>${['operations','inventory'].includes(theme) ? warehouseArt() : `<div class="large-plate">${coverStamp(c)}</div>`}</div></section>`;
+}
+
 ACTIONS.resume = (data, el, event) => {
-  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  if (event?.ctrlKey || event?.metaKey || event?.shiftKey || event?.altKey) return;
   const step = developmentSummary(me()).next;
   if (step?.c.id !== Number(data.id)) return;
   curCourse = step.c.id;
   curLesson = step.current?.id || null;
   courseTab = step.exam ? 'prova' : 'aulas';
 };
+// A lista usa somente cursos e matrículas carregados para o escopo ativo.
+let deskFilter = 'pending';
+function deskCourses() {
+  const u = me(), d = developmentSummary(u);
+  const lists = {
+    pending: d.pending.map(x => x.c),
+    finished: d.mine.filter(x => x.p.complete).map(x => x.c),
+    saved: visibleCourses(u).filter(c => isFav(u.id, c.id))
+  };
+  const tabs = [['pending','Em andamento'],['finished','Concluídos'],['saved','Salvos']];
+  return `<div class="desk-tabs">${tabs.map(([key,label]) => `<button data-action="desk" data-view="${key}" aria-pressed="${key === deskFilter}">${label} <span>${lists[key].length}</span></button>`).join('')}</div>
+    <div aria-live="polite">${lists[deskFilter].map(c => courseCard(c,u)).join('') || `<p class="muted">${deskFilter === 'saved' ? 'Use o marcador ao lado de um curso para guardá-lo aqui.' : deskFilter === 'pending' && !d.mine.length ? 'Você ainda não está inscrito em cursos.' : 'Nenhum curso nesta lista.'}</p>`}</div>`;
+}
+ACTIONS.desk = d => {
+  if (!['pending','finished','saved'].includes(d.view)) return;
+  const list = $('desk-list'); if (!list) return;
+  deskFilter = d.view;
+  list.innerHTML = deskCourses();
+  list.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+};
+function requiredDesk(d) {
+  const rows = d.required.slice(0,5).map(({c,e,p}) => `<div class="corporate-required-row"><div><a href="#/course/${c.id}">${esc(c.title)}</a><small>${p.done}/${p.total} aulas${p.quizOk ? '' : ' · Prova pendente'}</small></div><div>${dueTag(dueOf(e,c)) || '<span class="corporate-status">Sem prazo definido</span>'}</div></div>`);
+  return `<aside class="case ac-agenda"><h2>Treinamentos obrigatórios</h2>
+    ${rows.length ? `<div class="corporate-required-list">${rows.join('')}</div><a class="another" href="#/mine">Ver meus cursos ${academyIcon('arrow')}</a>` : '<p>Nenhum treinamento obrigatório pendente.</p>'}
+    <div class="ac-agenda-links"><a href="#/library">Consultar procedimentos ${academyIcon('arrow')}</a><a href="#/updates">Atualizações ${academyIcon('arrow')}</a></div></aside>`;
+}
 VIEWS.home = () => {
   const u = me(), d = developmentSummary(u);
-  const discover = visibleCourses(u).filter(c => c.status === 'publicado' && !isEnrolled(u.id, c.id))
-    .sort((a, b) => b.createdAt - a.createdAt).slice(0, 3);
-  const cards = discover.length ? discover : d.pending.map(x => x.c).filter(c => c.id !== d.next?.c.id).slice(0, 3);
-  app.innerHTML = `<div class="corporate-home">
-    <header class="corporate-page-heading corporate-section-heading"><h1>Olá, ${esc(u.name.trim().split(/\s+/)[0])}.</h1>
-      <a href="#/profile">Meu desenvolvimento ${academyIcon('arrow')}</a></header>
-    ${studyHero(d)}
-    ${cards.length ? `<section class="ac-discover"><div class="corporate-section-heading">
-      <h2>${discover.length ? 'Explore novos cursos' : 'Seus outros cursos'}</h2><a href="#/${discover.length ? 'courses' : 'mine'}">${discover.length ? 'Ver catálogo' : 'Ver todos'} ${academyIcon('arrow')}</a></div>
-      <div class="course-grid">${cards.map(c => courseCard(c, u)).join('')}</div></section>` : ''}
-    ${d.required.length ? `<section class="corporate-section">
-      <div class="corporate-section-heading"><h2>Treinamentos obrigatórios</h2><a href="#/mine">Ver todos</a></div>
-      <div class="corporate-required-list">${d.required.slice(0,4).map(({c,e,p}) => `<div class="corporate-required-row"><div><a href="#/course/${c.id}">${esc(c.title)}</a><small>${p.done}/${p.total} aulas concluídas${p.quizOk ? '' : ' · Prova pendente'}</small></div><div>${dueTag(dueOf(e,c)) || '<span class="corporate-status">Sem prazo definido</span>'}</div></div>`).join('')}</div>
-    </section>` : '<p class="muted small">Nenhum treinamento obrigatório pendente.</p>'}
-    <details class="ac-summary"><summary>Resumo do meu progresso</summary>
-    <section class="corporate-metrics" aria-label="Indicadores de capacitação">
-      <div><span>Cursos concluídos</span><strong>${d.completed}<small> / ${d.mine.length}</small></strong><small>Dos cursos inscritos</small></div>
-      <div><span>Carga horária concluída</span><strong>${fmtDur(d.minutes)}</strong><small>Duração das aulas concluídas</small></div>
-      <div><span>Pendências obrigatórias</span><strong>${d.required.length}</strong><small>${d.required.length ? 'Treinamentos a concluir' : 'Nenhuma pendência obrigatória'}</small></div>
-    </section></details>
-  </div>`;
+  app.innerHTML = `<div class="desk">${studyHero(d)}
+    <div class="desk-inner"><section>
+      <div class="desk-head"><h2>Meus cursos</h2><a href="#/courses">Catálogo ${academyIcon('arrow')}</a></div>
+      <div id="desk-list">${deskCourses()}</div>
+    </section>${requiredDesk(d)}</div>
+    <div class="desk-summary"><details class="ac-summary"><summary>Meu desenvolvimento</summary>
+      <section class="corporate-metrics" aria-label="Indicadores de capacitação">
+        <div><span>Cursos concluídos</span><strong>${d.completed}<small> / ${d.mine.length}</small></strong><small>Dos cursos inscritos</small></div>
+        <div><span>Carga horária concluída</span><strong>${fmtDur(d.minutes)}</strong><small>Duração das aulas concluídas</small></div>
+        <div><span>Pendências obrigatórias</span><strong>${d.required.length}</strong><small>${d.required.length ? 'Treinamentos a concluir' : 'Nenhuma pendência obrigatória'}</small></div>
+      </section><a class="btn ghost small" href="#/profile">Ver perfil profissional</a></details></div></div>`;
 };
+
 ACTIONS.checkin = async () => { const t = LOCAL_MODE ? checkin(me().id) : await rpc('daily_checkin'); if (t) toast(`Check-in feito! +${t} pontos`); renderChrome(); rerender(); };
 ACTIONS.seed = async () => { need('admin'); await seedDemo(); toast('Cursos, aulas e produtos de demonstração carregados.'); rerender(); };
 
@@ -190,17 +235,31 @@ function courseImage(c) {
   if (/logistica|operac|armazen|empilhadeira/.test(subject)) return 'operations';
   return 'abstract';
 }
+// As ilustrações representam temas; nenhuma associação a IDs ou cursos de demonstração.
+const handbookIcons = {
+  operations:'M8 16 32 5 56 16 32 28ZM8 16v28l24 12 24-12V16M32 28v28M19 11l24 12v10l5-2v-10L24 9M12 38l11 5m-11-1 7 3',
+  safety:'M6 41h52v7H6zM11 41v-6q0-17 15-20v-4h12v4q15 3 15 20v6M26 15l2 18m10-18-2 18M18 24l3 10m25-10-3 10',
+  inventory:'M10 54V10h44v44M10 30h44M10 50h44M15 15h12v15H15zm18 0h16v15H33zM15 36h20v14H15zm26 0h8v14h-8z',
+  team:'M5 9h39v26H23L12 45V35H5ZM16 19h17M16 25h10M50 22h8v26h-7v8l-11-8H27v-7',
+  abstract:'M7 9h22l3 4 3-4h22v41H36l-4 4-4-4H7ZM32 13v41M14 21h11M14 27h11M39 21h11M39 27h11'
+};
+function coverStamp(c) {
+  const theme = courseImage(c);
+  return `<span aria-hidden="true" class="stamp plate-${theme}"><svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"><path d="${handbookIcons[theme]}"/></svg></span>`;
+}
 function courseCard(c, u) {
   const en = enrollment(u.id, c.id), p = courseProg(u.id, c.id), fav = isFav(u.id, c.id);
-  const hours = courseHours(c.id);
-  return `<article class="corporate-course">
-    <div class="ac-cover ac-cover-${courseImage(c)}" aria-hidden="true"></div>
-    <button class="corporate-favorite" data-action="fav" data-id="${c.id}" aria-pressed="${fav}" aria-label="${fav ? 'Remover dos favoritos' : 'Adicionar aos favoritos'} · ${esc(c.title)}">${academyIcon('bookmark')}</button>
-    <span class="ac-label">${esc(c.area || CAT[c.category] || 'Curso')}</span>
+  const status = p.complete ? 'Concluído' : p.total && p.done === p.total && !p.quizOk ? 'Avaliação pendente' : p.done+' de '+p.total+' aulas';
+  const meta = [en ? status : p.total + (p.total === 1 ? ' aula' : ' aulas'), fmtDur(courseHours(c.id)), LEVELS[c.level]].filter(Boolean).map(esc).join(' · ');
+  return `<article class="ledger-row">
+    ${coverStamp(c)}
+    <div class="course-title"><small>${esc(c.area || CAT[c.category] || 'Curso')}${c.mandatory ? ' · Obrigatório' : ''}${c.status !== 'publicado' ? ' · Rascunho' : ''}</small>
     <h3><a href="#/course/${c.id}">${esc(c.title)}</a></h3>
-    <div class="ac-meta">${academyIcon('mine')} ${p.total} ${p.total === 1 ? 'aula' : 'aulas'} ${hours ? academyIcon('clock') + fmtDur(hours) : ''} ${c.level ? ' · ' + esc(LEVELS[c.level]) : ''}</div>
-    ${c.mandatory ? tag('Obrigatório', 'course-required') : ''}${c.status !== 'publicado' ? tag('Rascunho', 'warn') : ''}
-    ${en ? `<div><div class="corporate-progress-label"><span>${p.complete ? 'Concluído' : p.total && p.done === p.total ? 'Avaliação pendente' : p.pct + '% das aulas'}</span>${dueTag(dueOf(en,c),p.complete)}</div>${corporateProgress(p)}</div>` : ''}
+    <div class="ledger-meta">${meta}${en ? dueTag(dueOf(en,c),p.complete) : ''}</div></div>
+    ${en && !p.complete ? `<div class="ledger-progress" role="progressbar" aria-label="Aulas concluídas" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.pct}">
+       <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21"/><circle cx="24" cy="24" r="21" pathLength="100" stroke-dasharray="${p.pct} 100"/></svg>
+       <span>${p.pct}%</span></div>` : ''}
+    <button data-action="fav" data-id="${c.id}" aria-pressed="${fav}" aria-label="${fav?'Remover dos favoritos':'Adicionar aos favoritos'} · ${esc(c.title)}">${academyIcon('bookmark')}</button>
   </article>`;
 }
 
@@ -236,7 +295,15 @@ VIEWS.library = () => {
     ${standards.length ? `<h2>Padrões de serviço</h2><div class="course-grid">${standards.map(c => courseCard(c, me())).join('')}</div>` : ''}`;
 };
 ACTIONS.go = (d) => { location.hash = d.href; };
-ACTIONS.fav = (d) => { const u = me(), id = Number(d.id); S.favorites = isFav(u.id, id) ? S.favorites.filter((f) => !(f.userId === u.id && f.courseId === id)) : [...S.favorites, { userId: u.id, courseId: id }]; save(); rerender(); };
+ACTIONS.fav = (d, el) => { const u = me(), id = Number(d.id); if (!u || !visibleCourses(u).some(c => c.id === id)) return; S.favorites = isFav(u.id, id) ? S.favorites.filter((f) => !(f.userId === u.id && f.courseId === id)) : [...S.favorites, { userId: u.id, courseId: id }]; save();
+  const list = el?.closest('#desk-list');
+  if (list) {
+    list.innerHTML = deskCourses();
+    (list.querySelector(`button[data-action="fav"][data-id="${id}"]`) || list.querySelector('[data-view="saved"]'))?.focus({preventScroll:true});
+    return;
+  }
+  rerender();
+};
 function refreshAvatarBuilder(builder, form) {
   const avatar = avatarFromForm(form);
   builder.querySelector('.avatar-preview-art').innerHTML = avatarSVG(avatar);

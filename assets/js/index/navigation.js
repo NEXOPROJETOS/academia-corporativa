@@ -80,6 +80,7 @@ async function handleOrganizationalContextChange(field, value) {
   try {
     await changeOrganizationalContext(next.organizationId, next.unitId, next.sectorId);
     if (typeof resetCourseFilters === 'function') resetCourseFilters();
+    if (typeof deskFilter !== 'undefined') deskFilter = 'pending';
   } catch (error) {
     toast(error.message || 'Não foi possível trocar a organização.', true);
   } finally {
@@ -120,26 +121,26 @@ function renderChrome() {
   document.body.classList.toggle('corporate-session', !!u);
   if (!u) { nav.innerHTML = ''; $('user-area').innerHTML = ''; return; }
   const cur = location.hash.split('/')[1] || 'home';
-  const link = (href, label, related = []) => {
-    const page = href.split('/')[0], active = cur === page || related.includes(cur);
-    return `<a href="#/${href}"${active ? ' class="active" aria-current="page"' : ''}>${academyIcon(page)}${label}</a>`;
-  };
-  nav.innerHTML = `<span class="ac-nav-title">Meu desenvolvimento</span>` +
-    link('home', 'Início') + link('mine', 'Meus cursos', ['course', 'quiz']) +
-    link('paths', 'Minhas trilhas') + link('certificates', 'Certificados', ['certificate']) +
-    '<span class="ac-nav-title">Explorar</span>' + link('courses', 'Catálogo') +
-    link('library', 'Biblioteca', ['videos', 'updates']) +
-    (isStaff() ? link('admin/dashboard', isAdmin() ? 'Administração' : 'Gestão') : '');
-  const unread = learningNotifications(u.id).filter(n => !n.read).length;
+  const groups = [['home','Início'], ['mine','Meus cursos','course','quiz'], ['paths','Trilhas'], ['courses','Catálogo'], ['library','Biblioteca','videos','updates']];
+  if (isStaff()) groups.push(['admin/dashboard', isAdmin() ? 'Administração' : 'Gestão', 'admin']);
+  nav.innerHTML = groups.map(([k,name,...related]) => `<a href="#/${k}" ${k===cur || related.includes(cur) ? 'aria-current="page"' : ''}>${name}</a>`).join('');
   const context = organizationalContextControls();
   const org = O.organizations.find(item => item.id === O.context.organizationId);
-  const expanded = $('org-switch')?.open || !org;
-  $('user-area').innerHTML = `${context ? `<details id="org-switch" ${expanded ? 'open' : ''}><summary>${esc(org?.name || 'Selecionar organização')}</summary>${context}</details>` : ''}
-    <a class="corporate-utility" href="#/notifications">${academyIcon('bell')}Notificações${unread ? `<span class="corporate-unread">${unread}</span>` : ''}</a>
-    <a class="corporate-utility" href="#/account">${academyIcon('user')}Minha conta</a>
-    <div class="ac-account"><a class="user-link corporate-user" href="#/profile"><span class="corporate-initials" aria-hidden="true">${esc(initials(u.name))}</span><span class="corporate-user-text"><strong>${esc(u.name)}</strong><small>${esc(u.jobTitle || ROLE[u.role] || '')}</small></span></a>
-    <button class="corporate-utility" data-action="logout" aria-label="Sair" title="Sair">${academyIcon('exit')}</button></div>`;
+  const unit = O.units.find(item => item.id === O.context.unitId);
+  const sector = O.sectors.find(item => item.id === O.context.sectorId);
+  const expanded = $('me-menu')?.open || (!org && !isAdmin());
+  const unread = learningNotifications(u.id).filter(n => !n.read).length;
+  $('user-area').innerHTML = `<a class="nav-bell" href="#/notifications" aria-label="Notificações${unread ? ', '+unread+' não lidas' : ''}">${academyIcon('bell')}${unread ? `<span class="corporate-unread">${unread}</span>` : ''}</a>
+    <details class="me-menu" id="me-menu" ${expanded ? 'open' : ''}>
+      <summary aria-label="Menu da conta e organização"><span>${esc(initials(u.name))}</span><b>${esc(u.name.trim().split(/\s+/)[0])}</b><i aria-hidden="true"></i></summary>
+      <div class="me-links">
+        <div class="me-identity"><strong>${esc(u.name)}</strong><small>${esc([org?.name,unit?.name,sector?.name].filter(Boolean).join(' · ') || 'Selecionar organização')}</small></div>
+        ${context}
+        <a href="#/profile">Meu desenvolvimento</a><a href="#/certificates">Certificados</a>
+        <a href="#/account">Minha conta</a><button type="button" data-action="logout">Sair</button>
+      </div></details>`;
 }
+
 // Navega para um endereço (se já está nele, apenas redesenha).
 const go = (h) => (location.hash === h ? route() : (location.hash = h));
 const rerender = () => route(false); // redesenha a tela atual sem voltar ao topo
@@ -182,8 +183,8 @@ VIEWS.resetPassword = () => {
 
 // ---------- Login e cadastro ----------
 function authStory() {
-  return `<div class="ac-welcome"><span class="ac-label">${esc(S.settings.platformName)}</span>
-    <h1>Aprenda no seu ritmo.</h1><p>Da integração à reciclagem, encontre as aulas e os procedimentos da sua equipe.</p></div>`;
+  return `<div class="book-login"><div><span class="auth-brand">${esc(S.settings.platformName)}</span>
+      <h1>Aprenda no seu <em>ritmo.</em></h1><p>Treinamentos, procedimentos e desenvolvimento profissional.</p></div>${warehouseArt()}</div>`;
 }
 function viewLogin() {
   app.innerHTML = `<section class="auth-screen">

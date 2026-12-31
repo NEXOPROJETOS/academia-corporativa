@@ -64,12 +64,14 @@ test('empty dashboard uses zero data and actionable empty state', () => {
 });
 test('navigation keeps organization control and staff-only administration', () => {
   const f=fixture(); f.run('renderChrome()');
-  assert.equal(f.node('body').session,true); assert.match(f.node('nav').innerHTML,/Meu desenvolvimento/);
-  assert.match(f.node('nav').innerHTML,/certificates/); assert.doesNotMatch(f.node('nav').innerHTML,/admin\/dashboard|store|ranking/);
+  assert.equal(f.node('body').session,true); assert.match(f.node('nav').innerHTML,/href="#\/home" aria-current="page">Início/);
+  assert.match(f.node('user-area').innerHTML,/Meu desenvolvimento/);
+  assert.match(f.node('user-area').innerHTML,/certificates/); assert.doesNotMatch(f.node('nav').innerHTML,/admin\/dashboard|store|ranking/);
   assert.match(f.node('user-area').innerHTML,/data-org-context="organization"/);
   assert.match(f.node('user-area').innerHTML,/Ana &lt;Silva&gt;/);
   const staff=fixture({staff:true}); staff.run('renderChrome()'); assert.match(staff.node('nav').innerHTML,/admin\/dashboard/);
   const guest=fixture({signedIn:false}); guest.run('renderChrome()'); assert.equal(guest.node('body').session,false);
+  assert.equal(guest.node('user-area').innerHTML,'');
 });
 test('knowledge catalog retains videos, updates, filters, favorites and access restrictions', () => {
   const f=fixture(); f.run('VIEWS.courses()'); const h=f.html();
@@ -145,4 +147,46 @@ test('routine notifications stay available without old badge alerts', () => {
   assert.match(f.html(), /Aula publicada/);
   assert.doesNotMatch(f.html(), /Nova conquista/);
   assert.equal(f.ctx.S.notifications[0].read, undefined);
+});
+
+test('guest login presents real authentication fields and calls the server', async () => {
+  const f = fixture({ signedIn:false });
+  f.ctx.LOCAL_MODE = false;
+  f.ctx.location.hash = "#/login";
+  f.run('viewLogin()');
+  assert.match(f.html(), /<form data-form="login">/);
+  assert.match(f.html(), /name="email" type="email"/);
+  assert.match(f.html(), /name="password" type="password"/);
+  assert.match(f.html(), /data-action="forgot"/);
+  assert.doesNotMatch(f.html(), /admin@local.test|enter-demo|disabled/);
+  let credentials, user;
+  f.ctx.backend = { auth:{ signInWithPassword: async d => {
+    credentials = d; return {data:{user:{id:'test-user'}},error:null};
+  } } };
+  f.ctx.loadRemoteState = async u => { user = u; return true; };
+  f.ctx.audit = () => {};
+  f.ctx.save = () => {};
+  await f.run('FORMS.login({email:" Test@example.org ",password:"test-password"})');
+  assert.equal(credentials.email,'test@example.org');
+  assert.equal(credentials.password,'test-password');
+  assert.equal(user.id,'test-user');
+  assert.equal(f.ctx.location.hash,'#/home');
+  f.ctx.backend.auth.signInWithPassword = async () => ({error:{message:'invalid'}});
+  await assert.rejects(f.run('FORMS.login({email:"test@example.org",password:"wrong"})'),/E-mail ou senha incorretos/);
+});
+
+test('course program protects sequential lessons and courses without enrollment', () => {
+  const f = fixture();
+  f.ctx.modal = null;
+  f.ctx.openModal = (title, html) => { f.ctx.modal = html; };
+  f.ctx.closeModal = () => {};
+  f.run('course(10).sequential = true; S.lessons.push({id:13,courseId:10,title:"Aula bloqueada",position:3}); ACTIONS.program({id:"10"})');
+  assert.match(f.ctx.modal,/data-id="13" disabled/);
+  f.run('ACTIONS["jump-to-lesson"]({id:"13"})');
+  assert.notEqual(f.run('curLesson'),13);
+  f.run('ACTIONS["jump-to-lesson"]({id:"12"})');
+  assert.equal(f.run('curLesson'),12);
+  f.ctx.modal = null;
+  f.run('ACTIONS.program({id:"40"})');
+  assert.equal(f.ctx.modal,null);
 });

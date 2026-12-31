@@ -18,7 +18,7 @@
 const SUPABASE_URL = 'https://nkwizwwsuulvdenxzllh.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_ZLJxCL3FFxM2AfFETGzqeg_NSRiNsdd';
 const LOCAL_MODE = false;
-const backend = LOCAL_MODE ? null : window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+const backend = LOCAL_MODE ? null : window.supabase?.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 const LOCAL_STATE_KEY = 'academia-corporativa-local-state';
 const LOCAL_PASSWORDS_KEY = 'academia-corporativa-local-passwords';
 const LOCAL_SESSION_KEY = 'academia-corporativa-local-session';
