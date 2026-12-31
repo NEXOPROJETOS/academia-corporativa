@@ -5,7 +5,18 @@
 const visibleCourses = (u) => S.courses.filter((c) => isStaff() || c.status === 'publicado' || isEnrolled(u.id, c.id));
 // Seletor de filtro: ao mudar, atualiza a lista na hora (veja o evento "input" na seção 9).
 const fsel = (label, key, opts, val) => `<label>${label}<select data-filter="${key}">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === val ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
-const ytId = (url) => ((url || '').match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/))([\w-]{11})/) || [])[1] || '';
+function ytId(raw) {
+  try {
+    const u = new URL(String(raw || '').trim());
+    if (!['https:','http:'].includes(u.protocol) || u.username || u.password) return '';
+    const host = u.hostname.toLowerCase().replace(/^www\./,'').replace(/^m\./,'');
+    const parts = u.pathname.split('/').filter(Boolean);
+    const id = host === 'youtu.be' ? parts[0]
+      : ['youtube.com','youtube-nocookie.com','music.youtube.com'].includes(host)
+        ? (parts[0] === 'watch' ? u.searchParams.get('v') : ['embed','shorts','live','v'].includes(parts[0]) ? parts[1] : '') : '';
+    return /^[\w-]{11}$/.test(id || '') ? id : '';
+  } catch { return ''; }
+}
 const ANNOUNCEMENT_CATEGORIES = {
   novo: { label: 'NOVO', className: 'new' },
   comunicado: { label: 'COMUNICADO', className: 'notice' },
@@ -91,28 +102,31 @@ ACTIONS['jump-to-lesson'] = d => {
   curCourse = l.courseId; curLesson = l.id; courseTab = 'aulas';
   closeModal(); go('#/course/'+curCourse);
 };
-const warehouseArt = () => '<img class="plan" src="assets/img/operacoes.svg" alt="Ilustração do fluxo de materiais em um armazém, do recebimento à expedição." width="600" height="366">';
+// Entrada editorial: destaque para o próximo passo real, sem ilustrações de jogo.
 function studyHero({next,mine,pending}) {
-  if (!next) return `<section class="opening"><div class="opening-inner"><div class="current">
-    <div class="context-line">${academyIcon('mine')} Meu desenvolvimento</div><h1>${pending.length?'Aulas a publicar':mine.length?'Cursos em dia':'Seu primeiro curso'}</h1>
-    <p class="chapter">${pending.length?'Os conteúdos das suas matrículas ainda não estão disponíveis.':mine.length?'Você concluiu seus cursos.':'Você ainda não está inscrito em cursos.'}</p>
-    <div class="study-actions"><a class="return" href="#/courses">Ver catálogo ${academyIcon('arrow')}</a></div>
-    </div>${warehouseArt()}</div></section>`;
-  const {c,p,current,exam} = next;
+  if (!next) return `<section class="opening opening-editorial opening-empty"><div class="opening-inner"><div class="current">
+    <div class="context-line">Academia de desenvolvimento</div>
+    <h1>${pending.length?'Aulas a publicar':mine.length?'Treinamentos em dia':'Comece seu próximo aprendizado'}</h1>
+    <p class="chapter">${pending.length?'Os conteúdos das suas matrículas ainda não estão disponíveis.':mine.length?'Você concluiu os treinamentos inscritos. Explore novos conteúdos.':'Você ainda não está inscrito em cursos. Explore o catálogo da sua organização.'}</p>
+    <div class="study-actions"><a class="return" href="#/courses">Ver catálogo ${academyIcon('arrow')}</a><a class="hero-secondary" href="#/videos">Vídeos</a><a class="hero-secondary" href="#/library">Biblioteca</a></div>
+    </div></div></section>`;
+  const {c,p,current,exam,e} = next;
   const pos = exam ? 0 : lessonsOf(c.id).findIndex(l => l.id === current.id)+1;
   const headline = exam ? 'Avaliação final' : current.title || c.title;
-  const words = String(headline).trim().split(/\s+/);
-  // A segunda parte do título recebe o tratamento editorial quando a frase permite.
-  const pivot = words.length >= 4 && words.join(' ').length <= 74 ? Math.ceil(words.length / 2) : 0;
-  const title = pivot ? esc(words.slice(0,pivot).join(' '))+' <em>'+esc(words.slice(pivot).join(' '))+'</em>' : esc(headline);
-  const theme = courseImage(c);
-  return `<section class="opening"><div class="opening-inner">
-    <div class="current"><div class="context-line">${academyIcon('mine')} ${esc(c.title)}</div>
-      <h1 aria-label="${esc(headline)}">${title}</h1>
-      <div class="chapter">${exam ? 'Você já concluiu todas as aulas.' : `Aula ${pos} de ${p.total}<span aria-hidden="true">·</span>${academyIcon('clock')} ${fmtDur(current.duration)}`}</div>
-      <div class="study-actions"><a class="return" data-action="resume" href="#/course/${c.id}" data-id="${c.id}">${exam?'Abrir avaliação':p.done || next.activity?'Continuar aula':'Iniciar curso'} ${academyIcon('arrow')}</a>
+  const exhausted = exam && quizOf(c.id)?.maxAttempts && S.attempts.filter(a=>a.userId===me().id && a.courseId===c.id).length >= quizOf(c.id).maxAttempts;
+  return `<section class="opening opening-editorial"><div class="opening-inner">
+    <div class="current"><div class="context-line">${esc(c.title)}</div>
+      <h1>${esc(headline)}</h1>
+      <div class="chapter">${exam ? (exhausted ? 'Limite de tentativas atingido. Consulte o instrutor.' : 'Todas as aulas concluídas. Sua avaliação está disponível.') : `Aula ${pos} de ${p.total}<span aria-hidden="true">·</span>${academyIcon('clock')} ${fmtDur(current.duration)}`}</div>
+      <div class="study-actions"><a class="return" ${exhausted?'':'data-action="resume"'} href="#/course/${c.id}" data-id="${c.id}">${exam?(exhausted?'Ver treinamento':'Abrir avaliação'):p.done || next.activity?'Continuar aula':'Iniciar curso'} ${academyIcon('arrow')}</a>
         ${p.total ? `<button type="button" data-action="program" aria-haspopup="dialog" data-id="${c.id}">Ver aulas</button>` : ''}</div>
-    </div>${['operations','inventory'].includes(theme) ? warehouseArt() : `<div class="large-plate">${coverStamp(c)}</div>`}</div></section>`;
+    </div><aside class="opening-overview" aria-label="Progresso do curso"><div class="overview-label">Progresso do treinamento</div>
+        <strong>${p.pct}<small>%</small></strong>
+        ${corporateProgress(p)}
+        <p>${p.done} de ${p.total} aulas concluídas</p>
+        ${dueTag(dueOf(e,c),p.complete)}
+        <a href="#/mine">Meus cursos ${academyIcon('arrow')}</a>
+      </aside></div></section>`;
 }
 
 ACTIONS.resume = (data, el, event) => {
@@ -168,9 +182,12 @@ ACTIONS.checkin = async () => { const t = LOCAL_MODE ? checkin(me().id) : await 
 ACTIONS.seed = async () => { need('admin'); await seedDemo(); toast('Cursos, aulas e produtos de demonstração carregados.'); rerender(); };
 
 VIEWS.updates = async () => {
+  const version = routeVersion;
   await refreshAnnouncements();
+  if (!routeIsCurrent(version)) return;
   const items = visibleAnnouncements();
   const images = await announcementImageURLs(items);
+  if (!routeIsCurrent(version)) return;
   app.innerHTML = `<div class="updates-history">
     <div class="page-head"><div><span class="eyebrow">ACADEMIA CORPORATIVA</span><h1>Atualizações</h1><p class="muted">Novidades, comunicados e melhorias da plataforma.</p></div><a class="btn ghost" href="#/home">Voltar ao início</a></div>
     ${items.length ? `<div class="updates-history-list">${items.map((item) => announcementCard(item, images.get(String(item.id)))).join('')}</div>` : '<div class="panel empty"><h2>Nenhuma novidade publicada</h2><p class="muted">Quando houver atualizações, elas aparecerão aqui.</p></div>'}
@@ -343,16 +360,17 @@ VIEWS.videos = () => {
     .sort((a, b) => a.c.title.localeCompare(b.c.title) || a.l.position - b.l.position);
   app.innerHTML = `<div class="page-head"><div><h1>Vídeos</h1><p class="muted">Aulas em vídeo disponíveis nos seus cursos.</p></div><span class="muted small">${videos.length} ${videos.length === 1 ? 'vídeo' : 'vídeos'}</span></div>
     ${videos.length ? `<div class="grid">${videos.map(({ l, c }) => {
-      const w = S.watch[u.id + ':' + l.id], pct = w?.dur ? Math.min(100, Math.round((covered(w.ranges || []) / w.dur) * 100)) : 0;
+      const locked = lockedLesson(l,lessonsOf(c.id),u,c), w = S.watch[u.id + ':' + l.id], pct = w?.dur ? Math.min(100, Math.round((covered(w.ranges || []) / w.dur) * 100)) : 0;
       return `<article class="card"><div class="spread"><span class="tag">${l.type === 'video' ? 'Arquivo de vídeo' : 'Vídeo por link'}</span><span class="muted small">${l.duration ? fmtDur(l.duration) : 'Duração não informada'}</span></div>
         <h2>${esc(l.title)}</h2><p class="muted small">${esc(c.title)}${l.module ? ` · ${esc(l.module)}` : ''}</p>
         ${pct ? `<div class="bar" aria-label="${pct}% assistido"><span style="width:${pct}%"></span></div><span class="muted small">${pct}% assistido</span>` : ''}
-        <button class="btn" data-action="watch-video" data-id="${l.id}">▶ ${w?.pos > 0 ? 'Continuar reprodução' : 'Reproduzir vídeo'}</button></article>`;
+        <button class="btn" data-action="watch-video" data-id="${l.id}" ${locked ? 'disabled' : ''}>${locked ? 'Conclua a aula anterior' : w?.pos > 0 ? 'Continuar reprodução' : 'Reproduzir vídeo'}</button></article>`;
     }).join('')}</div>` : `<div class="panel empty"><h2>Nenhum vídeo disponível</h2><p>${isStaff() ? 'Adicione aulas do tipo vídeo ou link aos cursos para que apareçam aqui.' : 'Inscreva-se em um curso com aulas em vídeo para encontrá-las aqui.'}</p>${isStaff() && S.courses.length ? `<a class="btn" href="#/admin/courses">Gerenciar cursos</a>` : ''}</div>`}`;
 };
 ACTIONS['watch-video'] = (d) => {
   const l = lesson(d.id);
-  if (!l || (!isStaff() && !isEnrolled(me().id, l.courseId))) fail('Este vídeo não está disponível para sua conta.');
+  if (!l || !['video','link'].includes(l.type) || !course(l.courseId) || (!isStaff() && !isEnrolled(me().id, l.courseId))) fail('Este vídeo não está disponível para sua conta.');
+  if (lockedLesson(l,lessonsOf(l.courseId),me(),course(l.courseId))) fail('Conclua a aula anterior para liberar este vídeo.');
   curCourse = l.courseId; courseTab = 'aulas'; curLesson = l.id; go('#/course/' + l.courseId);
 };
 
@@ -422,71 +440,162 @@ function lessonView(c, ls, l, u) {
   const dn = isDone(u.id, l.id), next = ls[ls.findIndex((x) => x.id === l.id) + 1], yt = l.type === 'link' ? ytId(l.url) : '';
   const tracked = l.type === 'video' || (l.type === 'link' && !yt); // só vídeos próprios/diretos têm controle de quanto foi assistido
   const media = l.type === 'texto' ? `<article class="panel prose">${renderText(l.content || '')}</article>`
-    : yt ? `<iframe class="player" src="https://www.youtube-nocookie.com/embed/${yt}" allowfullscreen title="${esc(l.title)}"></iframe>`
-    : `<video id="player" class="player" controls controlsList="nodownload" preload="metadata" data-lesson="${l.id}"></video>`;
+    : yt ? `<div class="video-frame"><iframe class="player" src="https://www.youtube-nocookie.com/embed/${yt}?rel=0" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen title="${esc(l.title)}"></iframe>
+      <p class="video-fallback">Se a reprodução incorporada estiver indisponível, <a href="https://www.youtube.com/watch?v=${yt}" target="_blank" rel="noopener noreferrer">abra no YouTube</a>.</p></div>`
+    : `<div class="video-frame"><video id="player" class="player" controls controlsList="nodownload" playsinline preload="metadata" data-lesson="${l.id}" aria-label="${esc(l.title)}"></video><div id="video-status" class="video-status" role="status"><span id="video-message">Preparando vídeo…</span><button type="button" id="video-retry" data-action="retry-video" class="btn ghost small" hidden>Tentar novamente</button></div></div>`;
   return media + `<div class="panel" style="margin-top:16px"><div class="spread"><div><h2>${esc(l.title)}</h2><div class="muted small">${esc(l.module || '')}</div></div>
     <div class="actions" id="lesson-actions">${dn ? tag('Concluída ✓', 'ok') : tracked && !isStaff() ? `<span class="muted small">Conclui sozinha ao assistir ${S.settings.minWatchPct}%</span>` : `<button class="btn" data-action="complete" data-id="${l.id}">Marcar como concluída</button>`}
       ${next ? `<button class="btn ghost" data-action="lesson-next" data-id="${next.id}">Próxima aula →</button>` : ''}</div></div>
     ${tracked ? '<label class="small">Velocidade <select data-speed style="width:auto;display:inline-block"><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label>' : ''}
     <label>Minhas anotações (salvas automaticamente)<textarea data-note="${l.id}" placeholder="Escreva aqui...">${esc(S.notes[u.id + ':' + l.id] || '')}</textarea></label></div>`;
 }
-// Liga o vídeo: carrega o arquivo, retoma de onde parou e controla o quanto foi assistido (anti-pulo).
+// O player usa apenas a aula aberta. Links privados são assinados sob demanda.
+function videoFeedback(message='', retry=false) {
+  const box = $('video-status'), msg = $('video-message'), button = $('video-retry');
+  if (!box || !msg || !button) return;
+  box.hidden = !message; msg.textContent = message; button.hidden = !retry;
+}
+function safeVideoURL(raw) {
+  try {
+    const u = new URL(String(raw || '').trim());
+    return u.protocol === 'https:' && !u.username && !u.password ? u.href : '';
+  } catch { return ''; }
+}
+function normalizedWatch(key) {
+  const item = S.watch[key] || (S.watch[key] = {pos:0,ranges:[],dur:0});
+  if (!Array.isArray(item.ranges)) item.ranges = [];
+  return item;
+}
 async function setupMedia() {
   const v = $('player'); if (!v) return;
   const lid = Number(v.dataset.lesson), l = lesson(lid), u = me();
-  if (l.type === 'video') {
-    if (l.filePath && !LOCAL_MODE) {
-      const { data, error } = await backend.storage.from('course-videos').createSignedUrl(l.filePath, 3600);
-      if (error) { toast(error.message, true); return; } mediaUrl = data.signedUrl; v.src = mediaUrl;
-    } else {
-      const blob = l.fileId ? await idbGet(l.fileId) : null;
-      if (!blob) { toast('Arquivo de vídeo não encontrado neste navegador.', true); return; }
-      mediaUrl = URL.createObjectURL(blob); v.src = mediaUrl;
+  if (!l || !u || (!isStaff() && !isEnrolled(u.id,l.courseId)) || lockedLesson(l,lessonsOf(l.courseId),u,course(l.courseId))) return;
+  stopMedia();
+  const actor = u.id, scope = {...O.context}, key = actor + ':' + lid;
+  let last = null, wall = null, dirty = false, lastSave = 0, restored = false, disposed = false, timer = null, objectURL = null, completing = false, retryAfter = 0, wasPlaying = false;
+  const listeners = [];
+  const controller = {
+    dispose() {
+      if (dirty && me()?.id === actor && sameScope(scope,O.context)) save();
+      disposed = true; clearTimeout(timer);
+      for (const [event,handler] of listeners) v.removeEventListener?.(event,handler);
+      // Preserve the DOM node for a retry, but abort the original media request.
+      v.pause?.(); v.removeAttribute?.('src'); v.load?.();
+      if (objectURL) URL.revokeObjectURL(objectURL);
     }
-  }
-  else v.src = l.url;
-  const key = u.id + ':' + lid, w = S.watch[key] || (S.watch[key] = { pos: 0, ranges: [], dur: 0 });
-  let last = 0, lastSave = 0;
-  const enough = () => w.dur && (covered(w.ranges) / w.dur) * 100 >= S.settings.minWatchPct;
-  v.addEventListener('loadedmetadata', () => { w.dur = v.duration; if (w.pos > 3 && w.pos < v.duration - 5) v.currentTime = w.pos; last = v.currentTime; });
-  v.addEventListener('seeking', () => { last = v.currentTime; });
-  v.addEventListener('timeupdate', () => {
-    const t = v.currentTime; if (!v.seeking && t >= last && t - last < 2) addRange(w.ranges, Math.floor(last), Math.ceil(t));
-    last = t; w.pos = t; w.dur = v.duration || w.dur;
-    if (!v.paused && !v.seeking) w.updatedAt = Date.now();
-    if (Date.now() - lastSave > 5000) { save(); lastSave = Date.now(); }
-    if (!isDone(u.id, lid) && enough()) finishLesson(lid);
+  };
+  mediaController = controller;
+  const active = () => !disposed && mediaController === controller && $('player') === v && me()?.id === actor && sameScope(scope,O.context);
+  const duration = () => Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+  const flush = () => { if (active() && dirty) { save(); dirty = false; lastSave = Date.now(); } };
+  const checkCompletion = () => {
+    if (!active() || isDone(actor,lid) || completing || Date.now() < retryAfter) return;
+    const w = normalizedWatch(key);
+    if (w.dur > 0 && Math.min(w.dur,covered(w.ranges)) / w.dur * 100 >= S.settings.minWatchPct) {
+      flush(); completing = true;
+      finishLesson(lid).catch(error => { retryAfter = Date.now() + 15000; if (active()) { videoFeedback('Não foi possível salvar a conclusão. Tente novamente ao reproduzir o vídeo.',true); toast(error.message || 'Falha ao salvar a aula.',true); } }).finally(() => { completing = false; });
+    }
+  };
+  const bind = (event, fn) => { const handler = () => { if (active()) fn(); }; listeners.push([event,handler]); v.addEventListener(event,handler); };
+  const onMetadata = () => {
+    clearTimeout(timer);
+    const w = normalizedWatch(key), d = duration();
+    if (d) w.dur = d;
+    if (!restored) {
+      restored = true;
+      const pos = Number(w.pos);
+      if (d && pos > 0 && pos < d - 1) { try { v.currentTime = pos; } catch { /* alguns formatos só permitem após canplay */ } }
+    }
+    last = v.currentTime; wall = Date.now();
+    videoFeedback();
+  };
+  bind('loadedmetadata',onMetadata);
+  bind('canplay',() => { if (!restored) onMetadata(); clearTimeout(timer); videoFeedback(); });
+  bind('playing',() => { wasPlaying = true; clearTimeout(timer); last = v.currentTime; wall = Date.now(); videoFeedback(); });
+  bind('seeking',() => { last = null; wall = null; });
+  bind('seeked',() => { const w = normalizedWatch(key); w.pos = v.currentTime; last = v.currentTime; wall = Date.now(); dirty = true; });
+  bind('timeupdate',() => {
+    const d = duration(), t = v.currentTime, now = Date.now();
+    if (!Number.isFinite(t) || !d) return;
+    const w = normalizedWatch(key);
+    const delta = last === null ? Infinity : t-last;
+    const expected = wall === null ? 0 : (now-wall)/1000 * Math.max(0.25,Number(v.playbackRate)||1);
+    // Só conta avanço durante reprodução, nunca um salto de busca ou um vídeo pausado.
+    if ((!v.paused || (v.ended && wasPlaying)) && !v.seeking && delta > 0 && delta <= Math.max(1.25,expected+0.75)) addRange(w.ranges,Math.max(0,last),Math.min(t,d));
+    last = t; wall = now; w.pos = t; w.dur = d;
+    if (!v.paused && !v.seeking) w.updatedAt = now;
+    dirty = true;
+    if (now-lastSave >= 5000) flush();
+    checkCompletion();
   });
-  v.addEventListener('pause', save);
-  v.addEventListener('ended', () => { save(); if (!isDone(u.id, lid) && !enough()) toast(`Assista pelo menos ${S.settings.minWatchPct}% da aula (sem pular trechos) para concluir.`, true); });
-  v.addEventListener('ratechange', () => {});
+  bind('pause',() => { if (!v.ended) { wasPlaying = false; last = null; wall = null; } flush(); });
+  bind('ended',() => { wasPlaying = false; flush(); checkCompletion();
+    const w = normalizedWatch(key);
+    if (!isDone(actor,lid) && !(w.dur && covered(w.ranges)/w.dur*100 >= S.settings.minWatchPct)) videoFeedback(`Assista pelo menos ${S.settings.minWatchPct}% da aula para concluir.`);
+  });
+  bind('error',() => {
+    clearTimeout(timer);
+    const code = v.error?.code;
+    const message = code === 4 ? 'Formato ou link não compatível com o navegador. Prefira MP4 (H.264/AAC) ou WebM e um endereço direto.'
+      : code === 2 ? 'Falha na conexão com o vídeo. Verifique sua internet e tente novamente.'
+      : code === 3 ? 'O navegador não conseguiu decodificar este arquivo. Verifique o formato do vídeo.'
+      : 'Não foi possível reproduzir este vídeo. Tente carregar novamente.';
+    videoFeedback(message,true);
+  });
+  bind('stalled',() => videoFeedback('Aguardando dados do vídeo. Se continuar assim, tente carregar novamente.',true));
+  videoFeedback('Preparando vídeo…');
+  try {
+    let src;
+    if (l.type === 'video') {
+      if (!LOCAL_MODE && l.filePath) {
+        const {data,error} = await backend.storage.from('course-videos').createSignedUrl(l.filePath,3600);
+        if (!active()) return;
+        if (error || !data?.signedUrl) throw new Error('Não foi possível acessar o arquivo de vídeo. Verifique o arquivo e as permissões.');
+        src = data.signedUrl;
+      } else if (LOCAL_MODE && l.fileId) {
+        const blob = await idbGet(l.fileId); if (!active()) return;
+        if (!blob) throw new Error('Arquivo de vídeo não encontrado.');
+        objectURL = URL.createObjectURL(blob); src = objectURL;
+      } else throw new Error('O arquivo desta aula não está disponível no armazenamento.');
+    } else {
+      src = safeVideoURL(l.url);
+      if (!src) throw new Error('O vídeo precisa de um endereço HTTPS válido e reproduzível.');
+    }
+    if (!active()) return;
+    // Os listeners já estão instalados quando o navegador começa a carregar.
+    timer = setTimeout(() => { if (active() && v.readyState < 1) videoFeedback('O vídeo está demorando para carregar. Tente novamente.',true); },15000);
+    v.src = src; v.load?.();
+  } catch (error) { if (active()) videoFeedback(error.message || 'Não foi possível carregar o vídeo.',true); }
 }
+ACTIONS['retry-video'] = async () => { if ($('player')) await setupMedia(); };
 // Conclui a aula e atualiza a tela sem interromper o vídeo.
 const finishingLessons = new Set(); // evita enviar a mesma conclusão várias vezes enquanto o servidor responde
 async function finishLesson(lid) {
+  const u = me(), target = lesson(lid), c = target && course(target.courseId);
+  if (!u || !target || !c || (!isStaff() && !isEnrolled(u.id,c.id)) || lockedLesson(target,lessonsOf(c.id),u,c)) fail('Esta aula não está disponível.');
+  if (isDone(u.id,lid) || finishingLessons.has(lid)) return;
+  const actor = u.id, scope = {...O.context}, cid = c.id;
   let r;
-  if (LOCAL_MODE) r = completeLesson(me().id, lid);
+  if (LOCAL_MODE) r = completeLesson(actor,lid);
   else {
-    if (isDone(me().id, lid) || finishingLessons.has(lid)) return;
     finishingLessons.add(lid);
     try {
       const res = await rpc('complete_lesson', { p_lesson_id: String(lid) });
       r = { earned: Number(res?.earned) || 0, cert: res?.certificate || null };
-      finishingLessons.delete(lid);
-    } catch (error) { setTimeout(() => finishingLessons.delete(lid), 15000); throw error; } // não repete a chamada a cada tique do vídeo
+    } finally { finishingLessons.delete(lid); }
   }
-  const u = me(); if (!r) return;
-  toast('Aula concluída!'); if (r.cert) setTimeout(() => toast('Curso concluído! Seu certificado foi emitido.'), 2600);
+  if (!r || me()?.id !== actor || !sameScope(scope,O.context)) return;
+  toast('Aula concluída!');
+  if (r.cert) setTimeout(() => { if (me()?.id === actor && sameScope(scope,O.context)) toast('Curso concluído! Seu certificado foi emitido.'); },2600);
+  if (location.hash !== '#/course/'+cid || !lesson(lid)) return;
   const li = document.querySelector(`.lessons li[data-id="${lid}"]`); if (li) { li.classList.add('done'); li.querySelector('.check').textContent = '✓'; }
-  const list = lessonsOf(lesson(lid).courseId);
+  const list = lessonsOf(cid);
   const next = list[list.findIndex(item => item.id === lid) + 1];
   const unlocked = next && document.querySelector(`.lessons li.locked[data-id="${next.id}"]`);
-  if (unlocked) {
-    unlocked.classList.remove('locked');
-    unlocked.querySelector('small').textContent = next.duration ? next.duration + ' min' : '';
-  }
-  const p = courseProg(u.id, lesson(lid).courseId); if ($('prog-bar')) { $('prog-bar').style.width = p.pct + '%'; $('prog-text').textContent = `${p.done}/${p.total} aulas · ${p.pct}%`; }
-  const a = $('lesson-actions'); if (a && !a.querySelector('.tag')) a.insertAdjacentHTML('afterbegin', tag('Concluída ✓', 'ok'));
+  if (unlocked) { unlocked.classList.remove('locked'); unlocked.querySelector('small').textContent = next.duration ? next.duration + ' min' : ''; }
+  const progress = courseProg(actor,cid);
+  if ($('prog-bar')) { $('prog-bar').style.width = progress.pct+'%'; $('prog-text').textContent = `${progress.done}/${progress.total} aulas · ${progress.pct}%`; }
+  const a = $('lesson-actions'); if (curLesson === lid && a && !a.querySelector('.tag')) a.insertAdjacentHTML('afterbegin',tag('Concluída ✓','ok'));
   renderChrome();
 }
 ACTIONS.lesson = (d) => { const l = lesson(d.id), c = course(l.courseId); if (lockedLesson(l, lessonsOf(c.id), me(), c)) return toast('Conclua a aula anterior para liberar esta.', true); curLesson = l.id; rerender(); };
@@ -557,11 +666,13 @@ function tabProva(c, u, canView, p) {
 
 // ---------- PROVA (fazer e ver resultado) ----------
 VIEWS.quiz = async (cid) => {
+  const version = routeVersion;
   cid = Number(cid); const c = course(cid), q = quizOf(cid), u = me(); if (!c || !q) fail('Prova não encontrada.');
   if (!isEnrolled(u.id, cid) && !isStaff()) fail('Inscreva-se no curso para fazer a prova.');
   const p = courseProg(u.id, cid); if (p.done < p.total && !isStaff()) fail('Conclua todas as aulas antes da prova.');
   const used = S.attempts.filter((a) => a.userId === u.id && a.courseId === cid).length; if (q.maxAttempts && used >= q.maxAttempts && !isStaff()) fail('Você usou todas as tentativas.');
   const questions = LOCAL_MODE ? q.questions : ((await callRpc('get_quiz', { p_course_id: String(cid) }))?.questions || []); // sem gabarito
+  if (!routeIsCurrent(version)) return;
   app.innerHTML = `<div class="page-head"><div><a href="#/course/${cid}">← ${esc(c.title)}</a><h1>Prova final</h1></div><span class="muted">Nota mínima: ${q.passScore}%</span></div>
     <form data-form="quiz" data-id="${cid}">${questions.map((x, i) => `<div class="q"><strong>${i + 1}. ${esc(x.q)}</strong>${x.options.map((o, j) => `<label class="opt"><input type="radio" name="q${i}" value="${j}" required> ${esc(o)}</label>`).join('')}</div>`).join('')}
     <button class="btn" type="submit">Enviar respostas</button></form>`;
@@ -604,6 +715,7 @@ VIEWS.certificate = (code) => {
   app.innerHTML = `<div class="no-print actions" style="margin-bottom:14px"><button class="btn" data-action="print">Imprimir / salvar em PDF</button><a class="btn ghost" href="#/profile">Voltar</a></div>${certHTML(ct)}`;
 };
 async function viewVerify(code) {
+  const version = routeVersion;
   if (LOCAL_MODE) {
     const cert = S.certificates.find((x) => x.code === code);
     if (!cert) {
@@ -613,6 +725,7 @@ async function viewVerify(code) {
     return;
   }
   const { data, error } = await backend.rpc('verify_course_certificate', { p_code: code });
+  if (!routeIsCurrent(version)) return;
   if (error) fail(error.message);
   const cert = Array.isArray(data) ? data[0] : data;
   if (!cert?.valid) {

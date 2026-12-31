@@ -13,7 +13,7 @@ document.addEventListener('submit', async (e) => {
 // Clique em QUALQUER elemento com data-action: ACTIONS[nome] trata. Clicar no fundo escuro fecha a janela.
 document.addEventListener('click', async (e) => {
   const menu = $('me-menu');
-  if (menu?.open && (!menu.contains(e.target) || e.target.closest('a[href^="#/"]'))) menu.open = false;
+  if (menu?.open && (!menu.contains(e.target) || e.target.closest('a[href^="#/"]'))) { menu.open = false; discardOrganizationalContextDraft(); }
   if (e.target === $('modal')) { closeModal(); return; }
   const el = e.target.closest('[data-action]'); if (!el) return;
   if (organizationalContextChanging || (organizationalContextRecoveryRequired && el.dataset.action !== 'reload-organization-context')) return;
@@ -31,7 +31,7 @@ function onInput(e) {
   if (organizationalContextChanging || organizationalContextRecoveryRequired) return;
   const el = e.target;
   if (e.type === 'change' && el.dataset?.orgContext) {
-    handleOrganizationalContextChange(el.dataset.orgContext, el.value);
+    stageOrganizationalContextChange(el.dataset.orgContext, el.value);
     return;
   }
   if (e.type === 'change' && el.dataset?.organizationField) {
@@ -50,9 +50,9 @@ document.addEventListener('change', onInput);
 window.addEventListener('unhandledrejection', (e) => toast(e.reason?.message || 'Algo deu errado.', true));
 document.addEventListener('keydown', e => {
   const menu = $('me-menu');
-  if (e.key === 'Escape' && menu?.open && !$('modal')?.open) { menu.open = false; menu.querySelector('summary')?.focus(); }
+  if (e.key === 'Escape' && menu?.open && !$('modal')?.open) { menu.open = false; discardOrganizationalContextDraft(); menu.querySelector('summary')?.focus(); }
 });
-window.addEventListener('hashchange', () => { if ($('me-menu')) $('me-menu').open = false; $('topbar').classList.remove('open'); $('topbar').querySelector('.menu-btn').setAttribute('aria-expanded', 'false'); route(true); });
+window.addEventListener('hashchange', () => { if ($('me-menu')) $('me-menu').open = false; discardOrganizationalContextDraft(); $('topbar').classList.remove('open'); $('topbar').querySelector('.menu-btn').setAttribute('aria-expanded', 'false'); route(true); });
 
 // INÍCIO: ao abrir a página, mostra a tela correta (login, início...).
 route();

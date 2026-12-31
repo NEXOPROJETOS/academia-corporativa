@@ -8,7 +8,7 @@
 - `supabase/migration-estrutura-organizacional.sql` adiciona organizações, unidades, setores, vínculos e isolamento organizacional.
 - `supabase/bootstrap-admin.sql` é executado manualmente no Supabase para configurar a primeira conta administrativa.
 
-O perfil permite montar um personagem visual, usado no menu, no perfil e no ranking. Em projetos Supabase já existentes, faça primeiro um backup e execute, nessa ordem, `supabase/schema.sql`, `supabase/migration-regras-no-servidor.sql` e `supabase/migration-estrutura-organizacional.sql` no SQL Editor do Supabase. Valide as migrações em staging antes da produção. A função `ranking_xp` calcula os placares semanal e mensal sem expor o histórico detalhado de pontos. O ranking considera a semana de segunda a domingo e o mês do calendário, atualizando os períodos automaticamente.
+O perfil principal apresenta o desenvolvimento profissional; os registros e recursos legados de avatar e ranking permanecem no código, mas não são destacados na navegação de aprendizado. Em projetos Supabase já existentes, faça primeiro um backup e execute, nessa ordem, `supabase/schema.sql`, `supabase/migration-regras-no-servidor.sql` e `supabase/migration-estrutura-organizacional.sql` no SQL Editor do Supabase. Valide as migrações em staging antes da produção. A função `ranking_xp` calcula os placares semanal e mensal sem expor o histórico detalhado de pontos. O ranking considera a semana de segunda a domingo e o mês do calendário, atualizando os períodos automaticamente.
 
 ## Estrutura organizacional
 
@@ -19,13 +19,13 @@ O perfil permite montar um personagem visual, usado no menu, no perfil e no rank
 - Contas sem vínculo ativo não recebem acesso aos dados organizacionais. A conta global `admin` mantém acesso administrativo para configurar a estrutura.
 - Registros anteriores são mantidos sem classificação (`organization_id` vazio); não são atribuídos automaticamente. O administrador geral pode associá-los individualmente nessa área, após confirmar sua origem. Revise esses registros antes de conceder acesso. Organizações, unidades, setores e vínculos são desativados logicamente; a migração não apaga registros antigos.
 - `profiles.points` e `profiles.xp` continuam sendo atributos globais da conta, conforme o comportamento existente; a migração não distribui saldos históricos entre organizações. Portanto, eles não representam carteiras independentes por organização.
-- O seletor de organização, unidade e setor atualiza a consulta ativa. A autorização efetiva continua sendo aplicada pelo PostgreSQL/RLS, inclusive em chamadas diretas à API e nos arquivos privados.
+- O seletor de organização, unidade e setor prepara a escolha localmente; apenas o botão **Aplicar seleção** salva o escopo e recarrega os dados uma vez. É possível cancelar antes de aplicar. A autorização efetiva continua sendo aplicada pelo PostgreSQL/RLS, inclusive em chamadas diretas à API e nos arquivos privados.
 
 Os testes transacionais estão em `supabase/tests/estrutura-organizacional.sql`. Execute-os somente em staging/desenvolvimento com uma conta ativa não administradora; o script exige essa conta de teste e termina com `ROLLBACK`. Incluem setores de mesmo nome, múltiplos vínculos, isolamento entre organizações/setores, associação incompatível, desativação lógica e prevenção de duplicatas. A concorrência deve também ser exercitada com sessões simultâneas em staging.
 
-O mural mostra até três publicações na página inicial e mantém um histórico completo em **Atualizações**. A equipe pode criar comunicados, novidades e melhorias, salvar rascunhos, agendar ou fixar publicações e anexar imagens.
+O histórico de comunicados fica em **Atualizações**, acessível pela Biblioteca. A equipe pode criar comunicados, novidades e melhorias, salvar rascunhos, agendar ou fixar publicações e anexar imagens.
 
-Os estilos estão divididos em `base`, `navigation`, `components` e `pages`. Os scripts são carregados em ordem e separados em `data`, `security`, `helpers`, `rules`, `demo`, `navigation`, `learner`, `admin` e `events`. Como os scripts são clássicos (não módulos ES), mantenha a ordem das referências no HTML.
+Os estilos estão divididos em `base`, `navigation`, `components`, `pages` e `corporate`. Os scripts são carregados em ordem e separados em `data`, `security`, `helpers`, `rules`, `demo`, `navigation`, `learner`, `admin` e `events`. Como os scripts são clássicos (não módulos ES), mantenha a ordem das referências no HTML.
 
 No editor da prova, a equipe pode gerar sugestões de múltipla escolha localmente, sem enviar o conteúdo a um serviço externo. Para evitar alternativas desconexas, o gerador usa estruturas explícitas: etapas identificadas (por exemplo, `ETAPA 1: PLANEJAMENTO`), quantidades destacadas em negrito, siglas com iniciais destacadas (por exemplo, `**O**uvir, **R**econhecer, **A**gir`) e processos em listas numeradas com pelo menos três passos. Se não encontrar uma dessas estruturas, não cria perguntas. Revise as sugestões e salve-as antes de liberá-las.
 
@@ -42,9 +42,17 @@ Cada pessoa pode escolher entre o tema claro e o tema escuro com degradê em **M
 
 ## Testes da seleção organizacional
 
-Execute `node --test tests/organizational-context.test.cjs` (Node.js 18+). Os testes simulam o Supabase, sem acessar nem alterar dados reais. Cobrem troca de organização, falhas de sincronização e recuperação, concorrência de seleções, permissões e preservação do escopo dos registros.
+Execute `node --test tests/*.test.cjs` (Node.js 18+). Os testes simulam o Supabase, sem acessar nem alterar dados reais. Cobrem troca de organização, falhas de sincronização e recuperação, concorrência de seleções, permissões e preservação do escopo dos registros.
 
 A seleção é bloqueada durante o carregamento. Se a recarga falhar, o aplicativo tenta restaurar o escopo anterior no servidor antes de restaurar os dados locais. Se isso não for possível, a plataforma exige recarregamento. Vínculos de outros usuários não determinam o papel da sessão. Quando não há organização ativa, a auditoria do aplicativo não gera novos registros órfãos (a migração não permite gravá-los); os logs de autenticação e a auditoria organizacional do Supabase não são alterados.
+
+## Aulas em vídeo
+
+A guia **Vídeos** reúne as aulas acessíveis no escopo escolhido, sem baixar os arquivos durante a listagem. A assinatura temporária do arquivo é solicitada apenas quando a aula é aberta ou quando o usuário pede uma nova tentativa de carregamento. Aulas sequenciais ainda bloqueadas não podem ser abertas por essa guia.
+
+Para arquivos próprios, prefira MP4 com vídeo H.264 e áudio AAC, ou WebM. Links HTTPS diretos também dependem dos codecs e do servidor de mídia; nas aulas do YouTube, use os endereços watch, youtu.be, shorts, live ou embed. A reprodução incorporada depende da autorização do proprietário do vídeo. O controle de trechos assistidos aplica-se aos arquivos e aos links diretos; o YouTube mantém a conclusão manual existente.
+
+Os testes automatizados de mídia verificam assinatura, progresso, retomada, erro, retry e permissões por meio de um player simulado. Não substituem testes de reprodução de arquivos reais em Chromium, Safari e Firefox, nem testes de autorização no Supabase de staging.
 
 ## Executar
 

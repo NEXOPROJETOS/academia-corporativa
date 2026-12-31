@@ -478,7 +478,9 @@ FORMS.lesson = async (d, form) => {
   if (d.type === 'video') {
     const f = form.video.files[0]; if (!f && !(old && (old.fileId || old.filePath))) fail('Selecione o arquivo de vídeo.');
     if (f) {
-      if (!['video/mp4', 'video/webm', 'video/ogg', 'video/quicktime'].includes(f.type)) fail('Use um vídeo MP4, WebM, OGG ou MOV.');
+      const accepted = {'mp4':'video/mp4','webm':'video/webm','ogv':'video/ogg','ogg':'video/ogg','mov':'video/quicktime'};
+      const mime = Object.values(accepted).includes(f.type) ? f.type : (!f.type || f.type === 'application/octet-stream' ? accepted[f.name.split('.').pop().toLowerCase()] : '');
+      if (!mime) fail('Use um vídeo MP4, WebM, OGG ou MOV.');
       const filename = f.name.normalize('NFKD').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(-100) || 'video';
       if (LOCAL_MODE) {
         rec.filePath = null;
@@ -486,7 +488,7 @@ FORMS.lesson = async (d, form) => {
         await idbPut(rec.fileId, f);
       } else {
         const filePath = `${cid}/${lessonId}/${Date.now()}-${filename}`;
-        const { error } = await backend.storage.from('course-videos').upload(filePath, f, { contentType: f.type, upsert: false });
+        const { error } = await backend.storage.from('course-videos').upload(filePath, f, { contentType: mime, upsert: false });
         if (error) fail(error.message);
         if (old?.filePath) await backend.storage.from('course-videos').remove([old.filePath]);
         rec.filePath = filePath; rec.fileId = null;
@@ -495,10 +497,17 @@ FORMS.lesson = async (d, form) => {
       if (!rec.duration) rec.duration = await probeDuration(f);
     }
   } else {
+    if (d.type === 'link') {
+      const id = ytId(d.url);
+      rec.url = id ? 'https://www.youtube.com/watch?v='+id : safeVideoURL(d.url);
+      if (!rec.url) fail('Informe um link válido do YouTube ou um endereço HTTPS direto do vídeo.');
+    } else {
+      if (d.type !== 'texto' || !d.content.trim()) fail('Escreva o conteúdo da aula.');
+      rec.content = d.content;
+    }
     if (old?.filePath && !LOCAL_MODE) { const { error } = await backend.storage.from('course-videos').remove([old.filePath]); if (error) fail(error.message); rec.filePath = null; }
     if (old?.fileId) { await idbDel(old.fileId); rec.fileId = null; }
-    if (d.type === 'link') { if (!/^https?:\/\//i.test(d.url.trim())) fail('Informe um endereço começando com http:// ou https://'); rec.url = d.url.trim(); }
-    else { if (!d.content.trim()) fail('Escreva o conteúdo da aula.'); rec.content = d.content; }
+
   }
   if (old) Object.assign(old, rec); else S.lessons.push({ id: lessonId, courseId: cid, position: Math.max(0, ...lessonsOf(cid).map((l) => l.position)) + 1, ...rec });
   audit(`Aula salva: ${rec.title}`); save(); closeModal(); toast('Aula salva.'); rerender();

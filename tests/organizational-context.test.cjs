@@ -72,7 +72,7 @@ function fixture({ admin = true, memberships = [], initial = scope('A'), failSav
     run: (script) => vm.runInContext(script, context),
     server: () => server,
     release: () => release?.(),
-    change: (org) => vm.runInContext(`handleOrganizationalContextChange('organization', ${JSON.stringify(org)})`, context)
+    change: (org) => vm.runInContext(`stageOrganizationalContextChange('organization', ${JSON.stringify(org)}); ACTIONS['apply-org-context']()`, context)
   };
 }
 
@@ -184,4 +184,34 @@ test('scope serialization preserves explicit nulls on existing organization-wide
   f.run(`hydrateRecords([{collection:'courses',record_id:'9',payload:{id:9,title:'Geral'},organization_id:'B',unit_id:null,sector_id:null}])`);
   assert.equal(f.run("rowsForCollection('courses')[0].unit_id"), null);
   assert.equal(f.run("rowsForCollection('courses')[0].sector_id"), null);
+});
+
+test('choosing organization, unit and sector remains local until one explicit apply', async () => {
+  const f = fixture();
+  f.run("stageOrganizationalContextChange('organization','B')");
+  assert.match(f.run('organizationalContextFields()'), /Alterações pendentes/);
+  f.run("stageOrganizationalContextChange('unit','U'); stageOrganizationalContextChange('sector','X')");
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.run('O.context.organizationId'), 'A');
+  assert.equal(f.run('S.courses[0].title'), 'Original');
+  await f.run("ACTIONS['apply-org-context']()");
+  assert.deepEqual(f.calls, [scope('B','U','X')]);
+  assert.equal(f.run('O.context.sectorId'), 'X');
+  await f.run("ACTIONS['apply-org-context']()");
+  assert.equal(f.calls.length, 1);
+});
+test('cancel clears only pending choices without network or discarding data', async () => {
+  const f = fixture();
+  f.run("stageOrganizationalContextChange('organization','B'); stageOrganizationalContextChange('unit','U'); ACTIONS['cancel-org-context']()");
+  assert.equal(f.run('currentContextDraft().organizationId'), 'A');
+  await f.run("ACTIONS['apply-org-context']()");
+  assert.equal(f.calls.length,0);
+  assert.equal(f.run('S.courses[0].id'),99);
+});
+test('mismatched draft unit/sector is never applied', async () => {
+  const f = fixture();
+  f.run("stageOrganizationalContextChange('organization','A'); stageOrganizationalContextChange('unit','U'); stageOrganizationalContextChange('sector','X')");
+  await f.run("ACTIONS['apply-org-context']()");
+  assert.equal(f.calls.length,0);
+  assert.match(f.notices[0],/escopo válido/);
 });

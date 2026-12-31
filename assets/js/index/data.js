@@ -419,11 +419,13 @@ async function syncCollection(collection) {
 }
 
 async function refreshAnnouncements() {
-  if (!remoteReady || LOCAL_MODE) return;
+  if (!remoteReady || LOCAL_MODE || organizationalContextChanging) return;
+  const actor = sessionAuthId, scope = {...O.context};
   const scopedQuery = applyRecordScope(backend.from('app_records')
     .select('id,collection,record_id,owner_id,payload,organization_id,unit_id,sector_id,created_by,status')
     .eq('collection', 'announcements').is('owner_id', null));
   const { data: scopedRows, error: scopedError } = await scopedQuery.range(0, 9999);
+  if (organizationalContextChanging || sessionAuthId !== actor || !['organizationId','unitId','sectorId'].every(k=>scope[k]===O.context[k])) return;
   if (scopedError) throw scopedError;
   const rows = scopedRows || [];
   const currentKeys = new Set(rows.map((row) => remoteRecordKey(row.collection, row.owner_id, row.record_id)));
